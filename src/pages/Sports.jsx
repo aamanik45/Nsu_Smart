@@ -1,12 +1,8 @@
 import { useState } from "react";
 import { Dumbbell, Clock, CheckCircle, XCircle, Calendar } from "lucide-react";
-import { db } from "../firebase/config";
+import { db, auth } from "../firebase/config";
 import { collection, addDoc, serverTimestamp } from "firebase/firestore";
-import { auth } from "../firebase/config";
 import { checkScheduleConflict } from "../utils/checkConflict";
-
-
-
 
 const courts = [
     { id: 1, name: "Badminton Court 1", slots: ["8:00 AM", "9:00 AM", "11:00 AM", "2:00 PM", "4:00 PM"] },
@@ -15,7 +11,6 @@ const courts = [
     { id: 4, name: "Futsal Court", slots: ["8:00 AM", "10:00 AM", "12:00 PM", "3:00 PM", "5:00 PM"] },
     { id: 5, name: "Gym", slots: ["7:00 AM", "9:00 AM", "11:00 AM", "2:00 PM", "4:00 PM", "6:00 PM"] },
 ];
-
 
 const today = new Date().toLocaleDateString("en-MY", {
     weekday: "long", year: "numeric", month: "long", day: "numeric"
@@ -27,7 +22,6 @@ export default function Sports() {
     const [aiSuggestion, setAiSuggestion] = useState("");
     const [loadingAI, setLoadingAI] = useState(false);
     const [conflictWarning, setConflictWarning] = useState(null);
-
 
     const handleBook = async (courtName, slot) => {
         const conflict = await checkScheduleConflict(slot);
@@ -66,7 +60,6 @@ export default function Sports() {
         setLoadingAI(true);
         setAiSuggestion("");
         await new Promise((r) => setTimeout(r, 1200));
-
         const suggestions = [
             "🏸 Badminton Court 1 at 11:00 AM looks quiet — perfect for a quick game!",
             "🏀 Basketball Court at 2:00 PM is usually least crowded on weekdays.",
@@ -94,10 +87,10 @@ export default function Sports() {
 
             <div className="max-w-4xl mx-auto px-6 py-10">
 
-                {/* AI Suggest Button */}
+                {/* AI Suggest */}
                 <div className="bg-white rounded-2xl shadow-md p-6 mb-8 border-t-4 border-blue-500">
                     <h2 className="text-lg font-bold text-[#0A1628] mb-2">🤖 AI Slot Suggestion</h2>
-                    <p className="text-gray-400 text-sm mb-4">Not sure when to book? Let AI suggest the best available slot for you!</p>
+                    <p className="text-gray-400 text-sm mb-4">Not sure when to book? Let AI suggest the best available slot!</p>
                     <button
                         onClick={handleAISuggest}
                         disabled={loadingAI}
@@ -112,7 +105,7 @@ export default function Sports() {
                     )}
                 </div>
 
-                {/* Booking Confirmed Toast */}
+                {/* Confirmed Toast */}
                 {confirmed && (
                     <div className="fixed top-6 right-6 bg-green-500 text-white px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 z-50 animate-bounce">
                         <CheckCircle size={18} /> Booked: {confirmed}
@@ -127,59 +120,22 @@ export default function Sports() {
                                 <Dumbbell size={20} className="text-blue-500" />
                                 <h3 className="text-lg font-bold text-[#0A1628]">{court.name}</h3>
                             </div>
-
                             <div className="flex flex-wrap gap-3">
                                 {court.slots.map((slot) => {
-                                    const booked = isBooked(court.name, slot);
-                                    {
-                                        conflictWarning && (
-                                            <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 px-4">
-                                                <div className="bg-white rounded-2xl shadow-xl p-6 max-w-sm w-full">
-                                                    <div className="text-center mb-4">
-                                                        <div className="w-14 h-14 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-3">
-                                                            <span className="text-2xl">⚠️</span>
-                                                        </div>
-                                                        <h3 className="text-lg font-bold text-[#0A1628] mb-1">Class Conflict!</h3>
-                                                        <p className="text-gray-400 text-sm">
-                                                            You have <span className="font-semibold text-amber-600">{conflictWarning.conflict.name}</span> at this time.
-                                                        </p>
-                                                        <p className="text-gray-300 text-xs mt-1">
-                                                            {conflictWarning.conflict.startTime} – {conflictWarning.conflict.endTime}
-                                                            {conflictWarning.conflict.room && ` | ${conflictWarning.conflict.room}`}
-                                                        </p>
-                                                    </div>
-                                                    <p className="text-center text-sm text-gray-400 mb-5">Do you still want to book <span className="font-semibold text-[#0A1628]">{conflictWarning.courtName}</span> at <span className="font-semibold text-[#0A1628]">{conflictWarning.slot}</span>?</p>
-                                                    <div className="flex gap-3">
-                                                        <button
-                                                            onClick={() => setConflictWarning(null)}
-                                                            className="flex-1 border border-gray-200 text-gray-500 font-semibold py-2.5 rounded-xl hover:bg-gray-50 transition text-sm"
-                                                        >
-                                                            Cancel
-                                                        </button>
-                                                        <button
-                                                            onClick={() => confirmBooking(conflictWarning.courtName, conflictWarning.slot)}
-                                                            className="flex-1 bg-amber-500 hover:bg-amber-600 text-white font-semibold py-2.5 rounded-xl transition text-sm"
-                                                        >
-                                                            Book Anyway
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        )
-                                    }
+                                    const isSlotBooked = isBooked(court.name, slot);
                                     return (
                                         <button
                                             key={slot}
-                                            onClick={() => !booked && handleBook(court.name, slot)}
-                                            disabled={booked}
-                                            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium transition border ${booked
-                                                ? "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed"
-                                                : "bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-500 hover:text-white hover:border-blue-500"
+                                            onClick={() => !isSlotBooked && handleBook(court.name, slot)}
+                                            disabled={isSlotBooked}
+                                            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium transition border ${isSlotBooked
+                                                    ? "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed"
+                                                    : "bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-500 hover:text-white hover:border-blue-500"
                                                 }`}
                                         >
-                                            {booked ? <XCircle size={14} /> : <Clock size={14} />}
+                                            {isSlotBooked ? <XCircle size={14} /> : <Clock size={14} />}
                                             {slot}
-                                            {booked && <span className="text-xs">(Booked)</span>}
+                                            {isSlotBooked && <span className="text-xs">(Booked)</span>}
                                         </button>
                                     );
                                 })}
@@ -188,6 +144,44 @@ export default function Sports() {
                     ))}
                 </div>
             </div>
+
+            {/* Conflict Warning Modal — outside the map */}
+            {conflictWarning && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 px-4">
+                    <div className="bg-white rounded-2xl shadow-xl p-6 max-w-sm w-full">
+                        <div className="text-center mb-4">
+                            <div className="w-14 h-14 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-3">
+                                <span className="text-2xl">⚠️</span>
+                            </div>
+                            <h3 className="text-lg font-bold text-[#0A1628] mb-1">Class Conflict!</h3>
+                            <p className="text-gray-400 text-sm">
+                                You have <span className="font-semibold text-amber-600">{conflictWarning.conflict.name}</span> at this time.
+                            </p>
+                            <p className="text-gray-300 text-xs mt-1">
+                                {conflictWarning.conflict.startTime} – {conflictWarning.conflict.endTime}
+                                {conflictWarning.conflict.room && ` | ${conflictWarning.conflict.room}`}
+                            </p>
+                        </div>
+                        <p className="text-center text-sm text-gray-400 mb-5">
+                            Do you still want to book <span className="font-semibold text-[#0A1628]">{conflictWarning.courtName}</span> at <span className="font-semibold text-[#0A1628]">{conflictWarning.slot}</span>?
+                        </p>
+                        <div className="flex gap-3">
+                            <button
+                                onClick={() => setConflictWarning(null)}
+                                className="flex-1 border border-gray-200 text-gray-500 font-semibold py-2.5 rounded-xl hover:bg-gray-50 transition text-sm"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={() => confirmBooking(conflictWarning.courtName, conflictWarning.slot)}
+                                className="flex-1 bg-amber-500 hover:bg-amber-600 text-white font-semibold py-2.5 rounded-xl transition text-sm"
+                            >
+                                Book Anyway
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
