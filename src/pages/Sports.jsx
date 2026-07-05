@@ -27,7 +27,7 @@ export default function Sports() {
     const [aiSuggestion, setAiSuggestion] = useState("");
     const [loadingAI, setLoadingAI] = useState(false);
     const [conflictWarning, setConflictWarning] = useState(null);
-    const [pendingBooking, setPendingBooking] = useState(null);
+
 
     const handleBook = async (courtName, slot) => {
         const conflict = await checkScheduleConflict(slot);
@@ -131,7 +131,6 @@ export default function Sports() {
                             <div className="flex flex-wrap gap-3">
                                 {court.slots.map((slot) => {
                                     const booked = isBooked(court.name, slot);
-                                    {/* Conflict Warning Modal */ }
                                     {
                                         conflictWarning && (
                                             <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 px-4">

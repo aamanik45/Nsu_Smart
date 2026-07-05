@@ -6,8 +6,7 @@ import { Link } from "react-router-dom";
 
 import {
     Dumbbell, UtensilsCrossed, Stethoscope, MessageCircle,
-    Calendar, CheckCircle, XCircle, Clock, ArrowRight,
-    User, Zap, TrendingUp, Bell, ChevronRight, BookOpen
+    Calendar, CheckCircle, XCircle, Clock, ArrowRight, Zap, TrendingUp, Bell, ChevronRight, BookOpen
 } from "lucide-react";
 
 
@@ -55,7 +54,7 @@ export default function Dashboard() {
             setLoading(false);
         });
         return () => unsub();
-    }, []);
+    }, [user]);
 
     const upcoming = bookings.filter((b) => b.status === "confirmed");
     const cancelled = bookings.filter((b) => b.status === "cancelled");
