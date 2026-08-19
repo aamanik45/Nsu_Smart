@@ -1,11 +1,17 @@
 const admin = require("firebase-admin");
 
-// FIREBASE_SERVICE_ACCOUNT_KEY is the full JSON key file content, stored
-// as a single-line string in a Vercel environment variable (Project
-// Settings → Environment Variables). Never commit the actual JSON file
-// to your repo.
+// FIREBASE_SERVICE_ACCOUNT_KEY_B64 is the service account JSON key file,
+// base64-encoded into a single-line string, stored in a Vercel
+// environment variable (Project Settings → Environment Variables).
+// Base64 avoids quote/newline mangling that raw JSON hits when pasted
+// into dashboard text fields. Never commit the actual JSON file to your
+// repo.
 if (!admin.apps.length) {
-  const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_KEY);
+  const raw = Buffer.from(
+    process.env.FIREBASE_SERVICE_ACCOUNT_KEY_B64,
+    "base64"
+  ).toString("utf-8");
+  const serviceAccount = JSON.parse(raw);
   admin.initializeApp({
     credential: admin.credential.cert(serviceAccount),
   });
