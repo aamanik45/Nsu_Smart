@@ -20,7 +20,10 @@ export default function Sports() {
     const [booked, setBooked] = useState({});
     const [confirmed, setConfirmed] = useState(null);
     const [aiSuggestion, setAiSuggestion] = useState("");
+    const [suggestedFacility, setSuggestedFacility] = useState(null);
+    const [suggestedSlot, setSuggestedSlot] = useState(null);
     const [loadingAI, setLoadingAI] = useState(false);
+    const [aiError, setAiError] = useState("");
     const [conflictWarning, setConflictWarning] = useState(null);
 
     const handleBook = async (courtName, slot) => {
@@ -55,21 +58,50 @@ export default function Sports() {
     };
 
     const isBooked = (courtName, slot) => booked[`${courtName}-${slot}`];
+    const isSuggested = (courtName, slot) =>
+        suggestedFacility === courtName && suggestedSlot === slot;
 
     const handleAISuggest = async () => {
         setLoadingAI(true);
         setAiSuggestion("");
-        await new Promise((r) => setTimeout(r, 1200));
-        const suggestions = [
-            "🏸 Badminton Court 1 at 11:00 AM looks quiet — perfect for a quick game!",
-            "🏀 Basketball Court at 2:00 PM is usually least crowded on weekdays.",
-            "⚽ Futsal Court at 10:00 AM is a great slot — book it before it's gone!",
-            "🏋️ Gym at 7:00 AM is the best time to avoid the lunchtime rush!",
-            "🏸 Badminton Court 2 at 3:00 PM — great afternoon slot with good lighting!",
-        ];
-        const random = suggestions[Math.floor(Math.random() * suggestions.length)];
-        setAiSuggestion(random);
-        setLoadingAI(false);
+        setAiError("");
+        setSuggestedFacility(null);
+        setSuggestedSlot(null);
+
+        try {
+            const user = auth.currentUser;
+            if (!user) {
+                setAiError("Please sign in again.");
+                setLoadingAI(false);
+                return;
+            }
+            const idToken = await user.getIdToken();
+
+            const response = await fetch("/api/suggestSportsSlot", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({
+                    courts: courts.map((c) => ({ name: c.name, slots: c.slots })),
+                }),
+            });
+
+            if (!response.ok) {
+                throw new Error(`Server returned ${response.status}`);
+            }
+
+            const data = await response.json();
+            setSuggestedFacility(data.facility);
+            setSuggestedSlot(data.slot);
+            setAiSuggestion(`${data.facility} at ${data.slot} — ${data.reason}`);
+        } catch (err) {
+            console.error(err);
+            setAiError("Couldn't get a suggestion right now.");
+        } finally {
+            setLoadingAI(false);
+        }
     };
 
     return (
@@ -103,6 +135,11 @@ export default function Sports() {
                             {aiSuggestion}
                         </div>
                     )}
+                    {aiError && (
+                        <div className="mt-4 bg-red-50 border border-red-200 text-red-600 rounded-xl px-5 py-3 text-sm font-medium">
+                            {aiError}
+                        </div>
+                    )}
                 </div>
 
                 {/* Confirmed Toast */}
@@ -123,19 +160,23 @@ export default function Sports() {
                             <div className="flex flex-wrap gap-3">
                                 {court.slots.map((slot) => {
                                     const isSlotBooked = isBooked(court.name, slot);
+                                    const isSlotSuggested = isSuggested(court.name, slot);
                                     return (
                                         <button
                                             key={slot}
                                             onClick={() => !isSlotBooked && handleBook(court.name, slot)}
                                             disabled={isSlotBooked}
                                             className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium transition border ${isSlotBooked
-                                                    ? "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed"
+                                                ? "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed"
+                                                : isSlotSuggested
+                                                    ? "bg-teal-500 text-white border-teal-500"
                                                     : "bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-500 hover:text-white hover:border-blue-500"
                                                 }`}
                                         >
                                             {isSlotBooked ? <XCircle size={14} /> : <Clock size={14} />}
                                             {slot}
                                             {isSlotBooked && <span className="text-xs">(Booked)</span>}
+                                            {isSlotSuggested && !isSlotBooked && <span className="text-xs">✨</span>}
                                         </button>
                                     );
                                 })}
