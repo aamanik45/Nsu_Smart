@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Stethoscope, Send, Calendar, CheckCircle, Heart, AlertTriangle, ShieldCheck } from "lucide-react";
+import { Stethoscope, Send, Calendar, CheckCircle, AlertTriangle } from "lucide-react";
 import { db, auth } from "../firebase/config";
 import { collection, addDoc, serverTimestamp } from "firebase/firestore";
 import { checkScheduleConflict } from "../utils/checkConflict";
@@ -11,183 +11,66 @@ const doctors = [
     { name: "Dr. Fatimah Zahra", specialty: "Psychologist", slots: ["9:00 AM", "11:00 AM", "2:00 PM"] },
 ];
 
-const conditions = [
-    {
-        keywords: ["runny nose", "sneezing", "sneeze", "blocked nose"],
-        severity: "mild",
-        title: "Common Cold / Nasal Congestion",
-        firstAid: ["Drink warm water or herbal tea with honey", "Rest well — at least 7-8 hours", "Use a nasal saline spray", "Avoid cold drinks and air-conditioning", "Take Vitamin C to boost immunity"],
-        tip: "Most runny noses clear up in 3-5 days without medication.",
-    },
-    {
-        keywords: ["headache", "head pain", "head ache", "migraine"],
-        severity: "mild",
-        title: "Mild Headache",
-        firstAid: ["Drink a large glass of water — dehydration is the #1 cause", "Rest in a quiet dark room for 20-30 minutes", "Gently massage your temples in circles", "Apply a cold or warm compress to your forehead", "Avoid screens for at least 30 minutes"],
-        tip: "If headache persists more than 2 days or is very intense, see a doctor.",
-    },
-    {
-        keywords: ["tired", "fatigue", "exhausted", "no energy", "sleepy"],
-        severity: "mild",
-        title: "Fatigue / Low Energy",
-        firstAid: ["Take a 20-minute power nap if possible", "Drink water — fatigue is often just dehydration", "Eat a light nutritious meal (banana, nuts, or oats)", "Step outside for 10 minutes of fresh air", "Reduce screen time before bed"],
-        tip: "Consistent fatigue lasting weeks may need a blood test.",
-    },
-    {
-        keywords: ["cut", "scratch", "wound", "bleeding", "scrape"],
-        severity: "mild",
-        title: "Minor Cut or Scrape",
-        firstAid: ["Rinse under clean running water for 2 minutes", "Apply gentle pressure with a clean cloth", "Clean with antiseptic if available", "Cover with a clean bandage", "Change bandage daily and keep it dry"],
-        tip: "If bleeding doesn't stop after 10 minutes or wound is deep, go to the medical center.",
-    },
-    {
-        keywords: ["stomach ache", "tummy", "stomach pain", "bloated", "gas", "indigestion"],
-        severity: "mild",
-        title: "Mild Stomach Discomfort",
-        firstAid: ["Drink warm water or ginger tea slowly", "Avoid spicy or oily food for now", "Walk gently for 10-15 minutes", "Try lying on your left side", "Avoid carbonated drinks"],
-        tip: "If pain is severe or comes with vomiting or fever, please see a doctor.",
-    },
-    {
-        keywords: ["fever", "high temperature", "temperature", "chills", "hot body"],
-        severity: "moderate",
-        title: "Fever",
-        firstAid: ["Rest immediately and avoid physical activity", "Drink plenty of fluids — water or coconut water", "Apply a cool damp cloth to your forehead", "Wear light breathable clothing", "Take paracetamol following dosage instructions"],
-        tip: "If fever exceeds 39°C or lasts more than 3 days, see a doctor.",
-        doctor: doctors[0],
-    },
-    {
-        keywords: ["vomit", "vomiting", "nausea", "throwing up", "feel sick"],
-        severity: "moderate",
-        title: "Nausea / Vomiting",
-        firstAid: ["Sip small amounts of water every few minutes", "Avoid solid food for 1-2 hours after vomiting", "Try plain crackers once nausea settles", "Ginger tea or ginger candy can reduce nausea", "Rest and avoid strong smells"],
-        tip: "If vomiting persists more than 24 hours or has blood, see a doctor immediately.",
-        doctor: doctors[0],
-    },
-    {
-        keywords: ["tooth", "teeth", "dental", "gum", "toothache", "jaw"],
-        severity: "moderate",
-        title: "Tooth / Dental Pain",
-        firstAid: ["Rinse mouth with warm salty water", "Apply clove oil on a cotton ball to the painful area", "Take paracetamol for pain relief", "Avoid very hot cold or sweet foods", "Don't press or poke the tooth"],
-        tip: "Dental pain rarely resolves on its own — booking with our dentist is recommended.",
-        doctor: doctors[1],
-    },
-    {
-        keywords: ["eye", "vision", "blur", "blurry", "sight", "eye pain", "red eye"],
-        severity: "moderate",
-        title: "Eye Discomfort",
-        firstAid: ["Do not rub your eyes", "Rinse gently with clean water if something is in the eye", "Follow the 20-20-20 rule (every 20 min, look 20ft away for 20 sec)", "Use lubricating eye drops if eyes feel dry", "Reduce screen brightness"],
-        tip: "Persistent eye pain or sudden vision changes need specialist attention.",
-        doctor: doctors[2],
-    },
-    {
-        keywords: ["chest pain", "chest", "heart", "palpitation", "can't breathe", "shortness of breath"],
-        severity: "severe",
-        title: "Chest Pain / Breathing Difficulty",
-        firstAid: ["Sit down immediately and stay calm", "Loosen any tight clothing around your chest", "Take slow deep breaths", "Do NOT exert yourself", "Get someone to stay with you"],
-        tip: "This requires immediate medical attention. Go to the Medical Center NOW.",
-        doctor: doctors[0],
-        emergency: true,
-    },
-    {
-        keywords: ["dizzy", "dizziness", "faint", "fainting", "collapse"],
-        severity: "severe",
-        title: "Dizziness / Fainting",
-        firstAid: ["Sit or lie down immediately to prevent falling", "Loosen tight clothing", "If someone fainted — lay them on back and elevate legs", "Do not leave the person alone", "Call for help immediately"],
-        tip: "Fainting or severe dizziness needs immediate evaluation.",
-        doctor: doctors[0],
-        emergency: true,
-    },
-    {
-        keywords: ["allergy", "allergic", "rash", "hives", "swelling", "swollen"],
-        severity: "severe",
-        title: "Allergic Reaction",
-        firstAid: ["Remove or avoid the allergen immediately", "Do NOT scratch the affected area", "Apply a cold compress to reduce swelling", "If you have an EpiPen use it now", "Seek medical help immediately"],
-        tip: "Severe allergic reactions can escalate fast. See a doctor immediately.",
-        doctor: doctors[0],
-        emergency: true,
-    },
-];
-
-const severityConfig = {
-    mild: {
-        color: "border-green-500",
-        bg: "bg-green-50",
-        badge: "bg-green-100 text-green-700",
-        label: "Mild — Self Care",
-        icon: <ShieldCheck size={16} className="text-green-600" />,
-    },
-    moderate: {
-        color: "border-amber-500",
-        bg: "bg-amber-50",
-        badge: "bg-amber-100 text-amber-700",
-        label: "Moderate — Monitor",
-        icon: <AlertTriangle size={16} className="text-amber-600" />,
-    },
-    severe: {
-        color: "border-red-500",
-        bg: "bg-red-50",
-        badge: "bg-red-100 text-red-700",
-        label: "Severe — See Doctor Now",
-        icon: <AlertTriangle size={16} className="text-red-600" />,
-    },
-};
-
 export default function Medical() {
     const [messages, setMessages] = useState([
-        { from: "bot", text: "Hi! I'm your NSU Medical AI 🏥 Describe your symptoms and I'll suggest the best course of action — whether that's home remedies or connecting you with a doctor." },
+        { from: "bot", text: "Hi! I'm your NSU Medical AI 🏥 Describe your symptoms and I'll give you some general guidance — and help you book a doctor if you'd like." },
     ]);
     const [input, setInput] = useState("");
     const [loading, setLoading] = useState(false);
-    const [result, setResult] = useState(null);
+    const [emergency, setEmergency] = useState(false);
     const [bookedSlot, setBookedSlot] = useState(null);
     const [confirmed, setConfirmed] = useState(false);
     const [showDoctor, setShowDoctor] = useState(false);
-    const bottomRef = useRef(null);
+    const [selectedDoctor, setSelectedDoctor] = useState(doctors[0]);
     const [conflictWarning, setConflictWarning] = useState(null);
+    const bottomRef = useRef(null);
 
     useEffect(() => {
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    }, [messages, result]);
+    }, [messages]);
 
     const handleCheck = async (e) => {
         e.preventDefault();
         if (!input.trim()) return;
 
-        const userMsg = { from: "user", text: input };
-        setMessages((prev) => [...prev, userMsg]);
+        setMessages((prev) => [...prev, { from: "user", text: input }]);
         const currentInput = input;
         setInput("");
         setLoading(true);
-        setResult(null);
-        setBookedSlot(null);
-        setShowDoctor(false);
+        setEmergency(false);
 
-        await new Promise((r) => setTimeout(r, 1500));
+        try {
+            const user = auth.currentUser;
+            if (!user) {
+                setMessages((prev) => [...prev, { from: "bot", text: "Please sign in again." }]);
+                setLoading(false);
+                return;
+            }
+            const idToken = await user.getIdToken();
 
-        const lower = currentInput.toLowerCase();
-        const match = conditions.find((c) =>
-            c.keywords.some((k) => lower.includes(k))
-        );
+            const response = await fetch("/api/firstAid", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({ symptoms: currentInput }),
+            });
 
-        const found = match || {
-            severity: "mild",
-            title: "General Discomfort",
-            firstAid: ["Rest and drink plenty of water", "Monitor your symptoms over the next few hours", "Avoid stressful activities", "Eat light easy-to-digest food", "If symptoms worsen visit the Medical Center"],
-            tip: "If you feel worse or are unsure, our doctors are always here to help.",
-        };
+            if (!response.ok) throw new Error(`Server returned ${response.status}`);
 
-        let botMsg = "";
-        if (found.severity === "mild") {
-            botMsg = `Based on your symptoms, this looks like **${found.title}** — something you can manage at home! Here are my recommendations 👇`;
-        } else if (found.severity === "moderate") {
-            botMsg = `Your symptoms suggest **${found.title}**. Here are some tips to help right now — you can also book a doctor if needed 👇`;
-        } else {
-            botMsg = `⚠️ Your symptoms suggest **${found.title}** which needs medical attention. Here's what to do right now 👇`;
+            const data = await response.json();
+            setMessages((prev) => [...prev, { from: "bot", text: data.message }]);
+            if (data.emergency) {
+                setEmergency(true);
+                setShowDoctor(true);
+            }
+        } catch (err) {
+            console.error(err);
+            setMessages((prev) => [...prev, { from: "bot", text: "Sorry, I couldn't process that right now. Please try again, or book a doctor directly below." }]);
+        } finally {
+            setLoading(false);
         }
-
-        setMessages((prev) => [...prev, { from: "bot", text: botMsg }]);
-        setResult(found);
-        setLoading(false);
     };
 
     const handleBook = async (slot) => {
@@ -209,7 +92,7 @@ export default function Medical() {
                 userId: auth.currentUser?.uid,
                 userEmail: auth.currentUser?.email,
                 type: "Medical",
-                facility: displayDoctor.name,
+                facility: selectedDoctor.name,
                 slot,
                 date: new Date().toLocaleDateString("en-MY"),
                 status: "confirmed",
@@ -219,9 +102,6 @@ export default function Medical() {
             console.error(err);
         }
     };
-
-    const cfg = result ? severityConfig[result.severity] : null;
-    const displayDoctor = result?.doctor || doctors[0];
 
     return (
         <div className="min-h-screen bg-[#F0F9FF]">
@@ -308,90 +188,64 @@ export default function Medical() {
                     </div>
                 </div>
 
-                {/* Result Card */}
-                {result && !loading && (
-                    <div className={`bg-white rounded-2xl shadow-md border-t-4 ${cfg.color} overflow-hidden`}>
+                {/* Emergency Banner */}
+                {emergency && (
+                    <div className="bg-red-50 border-2 border-red-300 rounded-2xl p-4 mb-6 flex items-start gap-3">
+                        <AlertTriangle size={22} className="text-red-500 shrink-0 mt-0.5" />
+                        <p className="text-red-700 font-semibold text-sm">
+                            This may be a medical emergency. Please don't wait — call emergency services or go to the nearest hospital right away, in addition to anything below.
+                        </p>
+                    </div>
+                )}
 
-                        {/* Title + Badge */}
-                        <div className="px-6 pt-5 pb-3 flex items-center justify-between">
-                            <h3 className="font-bold text-[#0A1628] text-lg">{result.title}</h3>
-                            <span className={`text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1 ${cfg.badge}`}>
-                                {cfg.icon} {cfg.label}
-                            </span>
-                        </div>
-
-                        {/* First Aid Tips */}
-                        <div className={`mx-6 mb-4 rounded-xl p-4 ${cfg.bg}`}>
-                            <p className="text-sm font-semibold text-gray-600 mb-3 flex items-center gap-2">
-                                <Heart size={14} /> First Aid Recommendations
-                            </p>
-                            <ul className="space-y-2">
-                                {result.firstAid.map((tip, i) => (
-                                    <li key={i} className="flex items-start gap-2 text-sm text-gray-700">
-                                        <span className="text-green-500 font-bold mt-0.5">✓</span>
-                                        {tip}
-                                    </li>
-                                ))}
-                            </ul>
-                        </div>
-
-                        {/* Tip */}
-                        <div className="mx-6 mb-4 bg-gray-50 rounded-xl px-4 py-3 text-xs text-gray-500 italic">
-                            💡 {result.tip}
-                        </div>
-
-                        {/* Emergency Banner */}
-                        {result.emergency && (
-                            <div className="mx-6 mb-4 bg-red-50 border border-red-200 rounded-xl p-3">
-                                <p className="text-red-600 font-semibold text-sm text-center">
-                                    ⚠️ Please visit the Medical Center immediately!
+                {/* Book Doctor */}
+                {messages.length > 1 && (
+                    <div className="bg-white rounded-2xl shadow-md border border-gray-100 p-5">
+                        {!showDoctor ? (
+                            <button
+                                onClick={() => setShowDoctor(true)}
+                                className="w-full border-2 border-dashed border-gray-200 text-gray-400 hover:border-red-400 hover:text-red-500 rounded-xl py-3 text-sm font-medium transition"
+                            >
+                                Still not feeling better? Book a doctor appointment →
+                            </button>
+                        ) : (
+                            <div>
+                                <p className="text-xs text-gray-500 mb-3 font-medium">Choose a doctor:</p>
+                                <div className="flex flex-wrap gap-2 mb-4">
+                                    {doctors.map((doc) => (
+                                        <button
+                                            key={doc.name}
+                                            onClick={() => setSelectedDoctor(doc)}
+                                            className={`text-xs px-3 py-2 rounded-xl border transition text-left ${selectedDoctor.name === doc.name
+                                                ? "bg-red-500 text-white border-red-500"
+                                                : "bg-gray-50 text-gray-600 border-gray-200 hover:border-red-300"
+                                                }`}
+                                        >
+                                            <div className="font-semibold">{doc.name}</div>
+                                            <div className="opacity-80">{doc.specialty}</div>
+                                        </button>
+                                    ))}
+                                </div>
+                                <p className="text-xs text-gray-500 mb-2 flex items-center gap-1">
+                                    <Calendar size={12} /> Available slots today:
                                 </p>
+                                <div className="flex flex-wrap gap-2">
+                                    {selectedDoctor.slots.map((slot) => (
+                                        <button
+                                            key={slot}
+                                            onClick={() => handleBook(slot)}
+                                            disabled={!!bookedSlot}
+                                            className={`px-4 py-2 rounded-xl text-sm font-medium border transition ${bookedSlot === slot
+                                                ? "bg-green-500 text-white border-green-500"
+                                                : "bg-white text-red-500 border-red-200 hover:bg-red-500 hover:text-white"
+                                                }`}
+                                        >
+                                            {bookedSlot === slot ? "✓ Booked" : slot}
+                                        </button>
+                                    ))}
+                                </div>
                             </div>
                         )}
-
-                        {/* Book Doctor — always available */}
-                        <div className="mx-6 mb-6">
-                            {!showDoctor && !result.emergency && (
-                                <button
-                                    onClick={() => setShowDoctor(true)}
-                                    className="w-full border-2 border-dashed border-gray-200 text-gray-400 hover:border-red-400 hover:text-red-500 rounded-xl py-3 text-sm font-medium transition"
-                                >
-                                    Still not feeling better? Book a doctor appointment →
-                                </button>
-                            )}
-
-                            {(showDoctor || result.emergency) && (
-                                <div className="bg-gray-50 rounded-xl p-4">
-                                    <div className="flex items-center gap-3 mb-3">
-                                        <div className="bg-red-100 rounded-full p-2">
-                                            <Stethoscope size={18} className="text-red-500" />
-                                        </div>
-                                        <div>
-                                            <p className="font-bold text-sm text-[#0A1628]">{displayDoctor.name}</p>
-                                            <p className="text-xs text-gray-400">{displayDoctor.specialty}</p>
-                                        </div>
-                                    </div>
-                                    <p className="text-xs text-gray-500 mb-2 flex items-center gap-1">
-                                        <Calendar size={12} /> Available slots today:
-                                    </p>
-                                    <div className="flex flex-wrap gap-2">
-                                        {displayDoctor.slots.map((slot) => (
-                                            <button
-                                                key={slot}
-                                                onClick={() => handleBook(slot)}
-                                                disabled={!!bookedSlot}
-                                                className={`px-4 py-2 rounded-xl text-sm font-medium border transition ${bookedSlot === slot
-                                                    ? "bg-green-500 text-white border-green-500"
-                                                    : "bg-white text-red-500 border-red-200 hover:bg-red-500 hover:text-white"
-                                                    }`}
-                                            >
-                                                {bookedSlot === slot ? "✓ Booked" : slot}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-                        </div>
                     </div>
                 )}
 
@@ -437,7 +291,7 @@ export default function Medical() {
                 )}
 
                 <p className="text-center text-xs text-gray-400 mt-6">
-                    ⚠️ This AI is for guidance only. Always consult a real doctor for serious concerns.
+                    ⚠️ This AI is for general guidance only, not a diagnosis. Always consult a real doctor for serious or persistent concerns.
                 </p>
             </div>
         </div>

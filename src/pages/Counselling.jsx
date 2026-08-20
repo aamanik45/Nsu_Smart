@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { MessageCircle, Send, Calendar, CheckCircle } from "lucide-react";
+import { MessageCircle, Send, Calendar, CheckCircle, Heart } from "lucide-react";
 import { db, auth } from "../firebase/config";
 import { collection, addDoc, serverTimestamp } from "firebase/firestore";
 
@@ -9,86 +9,6 @@ const counsellors = [
     { name: "Dr. Priya Nair", specialty: "Depression & Mood", slots: ["10:00 AM", "1:00 PM", "4:00 PM"] },
 ];
 
-const counsellorMap = {
-    anxiety: counsellors[0],
-    mood: counsellors[2],
-    academic: counsellors[1],
-};
-
-const severityMap = [
-    {
-        keywords: ["tired", "bored", "unmotivated", "lazy", "procrastinat"],
-        severity: "mild",
-        reply: "Feeling unmotivated is totally normal, especially mid-semester! Here are some quick tips 👇",
-        tips: ["Break tasks into tiny 10-minute chunks", "Use Pomodoro: 25 min focus, 5 min break", "Change your study environment", "Reward yourself after small wins", "Find an accountability buddy"],
-        followUp: null,
-    },
-    {
-        keywords: ["distracted", "focus", "concentrate", "attention"],
-        severity: "mild",
-        reply: "Struggling to focus is super common. Try these strategies 👇",
-        tips: ["Put your phone in another room", "Use website blockers while studying", "Study in 25-minute focused sprints", "Write distracting thoughts on paper to clear your mind", "Start with your hardest task first"],
-        followUp: null,
-    },
-    {
-        keywords: ["homesick", "miss home", "miss family"],
-        severity: "mild",
-        reply: "Homesickness is one of the most common feelings for university students 💙 Here's what helps 👇",
-        tips: ["Schedule regular video calls with family", "Bring comfort items to your room", "Join clubs to build a campus community", "Explore your new city", "Write messages to loved ones when you miss them"],
-        followUp: null,
-    },
-    {
-        keywords: ["stress", "stressed", "pressure", "overwhelmed", "burden"],
-        severity: "moderate",
-        reply: "Feeling overwhelmed is genuinely hard. Here are strategies that help right now 💙",
-        tips: ["Take 5 slow deep breaths — inhale 4, hold 4, exhale 4", "Write everything on your mind on paper", "Focus on just ONE task today", "Go for a 15-minute walk outside", "Talk to someone you trust"],
-        followUp: "anxiety",
-    },
-    {
-        keywords: ["exam", "study", "fail", "grade", "cgpa", "academic", "test"],
-        severity: "moderate",
-        reply: "Academic pressure is real and valid 📚 Here's what actually works 👇",
-        tips: ["Make a realistic study schedule", "Focus on understanding, not memorising", "Form a small study group", "Sleep at least 7 hours — it consolidates memory", "Talk to your lecturer — they want you to succeed"],
-        followUp: "academic",
-    },
-    {
-        keywords: ["anxious", "anxiety", "nervous", "panic", "worry", "worried"],
-        severity: "moderate",
-        reply: "Anxiety is your body's stress response — it's normal but can feel overwhelming 🌿",
-        tips: ["Try 5-4-3-2-1 grounding: name 5 things you see, 4 you hear, 3 you touch", "Avoid caffeine — it amplifies anxiety", "Ask yourself: 'Is this a fact or a fear?'", "Limit news and social media", "Exercise regularly — it's one of the best anxiety reducers"],
-        followUp: "anxiety",
-    },
-    {
-        keywords: ["sleep", "insomnia", "can't sleep", "nightmares", "restless"],
-        severity: "moderate",
-        reply: "Poor sleep deeply affects mood and performance 😴 Here's what science says works 👇",
-        tips: ["Keep a consistent sleep time even on weekends", "No screens 30 minutes before bed", "Keep your room cool, dark, and quiet", "Try 4-7-8 breathing: inhale 4, hold 7, exhale 8", "Don't study in bed — associate bed with sleep only"],
-        followUp: "mood",
-    },
-    {
-        keywords: ["sad", "unhappy", "cry", "crying", "depressed", "depression", "hopeless", "empty"],
-        severity: "severe",
-        reply: "Thank you for trusting me with this 💙 What you're feeling matters deeply. Here are some gentle steps for right now 👇",
-        tips: ["Be gentle with yourself — you don't have to feel okay all the time", "Reach out to one person you trust today", "Do one small kind thing for yourself", "Avoid isolating — even sitting in a café around people helps"],
-        followUp: "mood",
-    },
-    {
-        keywords: ["lonely", "alone", "isolated", "no friends", "nobody", "no one"],
-        severity: "severe",
-        reply: "Loneliness is more common than people show — and reaching out here is a real first step 💙",
-        tips: ["Join one club or society this week — just attend once", "Say hi to one new person each day", "Visit the student lounge or library", "Ask a classmate to study together"],
-        followUp: "anxiety",
-    },
-    {
-        keywords: ["hurt myself", "self harm", "end it", "suicide", "kill myself", "don't want to live"],
-        severity: "severe",
-        reply: "I'm really glad you reached out 💙 Please don't face this alone — you deserve immediate support.",
-        tips: ["Call Befrienders Malaysia right now: 03-7956 8145 (24 hours)", "Go to the counselling center — walk in, no appointment needed", "Tell someone nearby — a friend, roommate, or lecturer", "You are not a burden. Your life has value."],
-        followUp: "mood",
-        urgent: true,
-    },
-];
-
 export default function Counselling() {
     const [messages, setMessages] = useState([
         { from: "bot", text: "Hi! I'm your NSU Smart wellness assistant 🌿 I'm here to listen and help. Whether you need quick tips or want to talk to a counsellor — I've got you. How are you feeling today?" },
@@ -96,10 +16,10 @@ export default function Counselling() {
     const [input, setInput] = useState("");
     const [loading, setLoading] = useState(false);
     const [showBooking, setShowBooking] = useState(false);
-    const [recommendedCounsellor, setRecommendedCounsellor] = useState(null);
+    const [selectedCounsellor, setSelectedCounsellor] = useState(counsellors[0]);
     const [bookedSlot, setBookedSlot] = useState(null);
     const [confirmed, setConfirmed] = useState(false);
-    const [messageCount, setMessageCount] = useState(0);
+    const [crisisText, setCrisisText] = useState(null);
     const bottomRef = useRef(null);
 
     useEffect(() => {
@@ -116,60 +36,44 @@ export default function Counselling() {
         setInput("");
         setLoading(true);
 
-        await new Promise((r) => setTimeout(r, 1200));
+        try {
+            const user = auth.currentUser;
+            if (!user) {
+                setMessages((prev) => [...prev, { from: "bot", text: "Please sign in again." }]);
+                setLoading(false);
+                return;
+            }
+            const idToken = await user.getIdToken();
 
-        const lower = currentInput.toLowerCase();
-        const found = severityMap.find((r) =>
-            r.keywords.some((k) => lower.includes(k))
-        ) || {
-            severity: "moderate",
-            reply: "Thank you for sharing that 💙 Here are some things that might help right now 👇",
-            tips: ["Take a few slow deep breaths", "Write down what's on your mind", "Do something kind for yourself today", "Talk to someone you trust"],
-            followUp: "anxiety",
-        };
+            // Send recent history for context — small window only.
+            const history = [...messages, userMsg]
+                .slice(-6)
+                .map((m) => ({ role: m.from === "user" ? "user" : "bot", text: m.text }));
 
-        setMessages((prev) => [...prev, { from: "bot", text: found.reply }]);
+            const response = await fetch("/api/wellnessBot", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({ message: currentInput, history }),
+            });
 
-        await new Promise((r) => setTimeout(r, 600));
-        const tipsText = found.tips.map((t, i) => `${i + 1}. ${t}`).join("\n");
-        setMessages((prev) => [...prev, { from: "bot", text: tipsText }]);
+            if (!response.ok) throw new Error(`Server returned ${response.status}`);
 
-        const newCount = messageCount + 1;
-        setMessageCount(newCount);
+            const data = await response.json();
+            setMessages((prev) => [...prev, { from: "bot", text: data.message }]);
 
-        if (found.severity === "mild") {
-            await new Promise((r) => setTimeout(r, 600));
-            setMessages((prev) => [...prev, { from: "bot", text: "I hope these tips help! 😊 If you ever feel like you need more support, just tell me and I can connect you with a counsellor anytime." }]);
+            if (data.showCrisisResources) {
+                setCrisisText(data.crisisResourceText);
+                setShowBooking(true);
+            }
+        } catch (err) {
+            console.error(err);
+            setMessages((prev) => [...prev, { from: "bot", text: "Sorry, I couldn't respond right now. Please try again, or book a counsellor directly below." }]);
+        } finally {
+            setLoading(false);
         }
-
-        if (found.severity === "moderate" && newCount >= 2) {
-            await new Promise((r) => setTimeout(r, 800));
-            const counsellor = counsellorMap[found.followUp] || counsellors[0];
-            setRecommendedCounsellor(counsellor);
-            setMessages((prev) => [...prev, {
-                from: "bot",
-                text: `If these tips aren't enough, speaking with ${counsellor.name} (${counsellor.specialty}) could really help. Would you like to book a session?`,
-            }]);
-            setShowBooking(true);
-        } else if (found.severity === "moderate") {
-            await new Promise((r) => setTimeout(r, 600));
-            setMessages((prev) => [...prev, { from: "bot", text: "Try these for now 🙂 If things don't improve, tell me and I'll connect you with one of our counsellors." }]);
-        }
-
-        if (found.severity === "severe") {
-            await new Promise((r) => setTimeout(r, 800));
-            const counsellor = counsellorMap[found.followUp] || counsellors[0];
-            setRecommendedCounsellor(counsellor);
-            setMessages((prev) => [...prev, {
-                from: "bot",
-                text: found.urgent
-                    ? "⚠️ Please reach out to a counsellor right away. I'm connecting you now — you don't have to go through this alone 💙"
-                    : `I'd really like you to speak with ${counsellor.name} who specialises in ${counsellor.specialty}. Booking a session is a brave step 💙`,
-            }]);
-            setShowBooking(true);
-        }
-
-        setLoading(false);
     };
 
     const handleBook = async (slot) => {
@@ -177,9 +81,8 @@ export default function Counselling() {
         setConfirmed(true);
         setMessages((prev) => [...prev, {
             from: "bot",
-            text: `✅ Your session with ${recommendedCounsellor.name} is booked at ${slot}. You're taking a great step for yourself 💙`,
+            text: `✅ Your session with ${selectedCounsellor.name} is booked at ${slot}. You're taking a great step for yourself 💙`,
         }]);
-        setShowBooking(false);
         setTimeout(() => setConfirmed(false), 3000);
 
         try {
@@ -187,7 +90,7 @@ export default function Counselling() {
                 userId: auth.currentUser?.uid,
                 userEmail: auth.currentUser?.email,
                 type: "Counselling",
-                facility: recommendedCounsellor.name,
+                facility: selectedCounsellor.name,
                 slot: slot,
                 date: new Date().toLocaleDateString("en-MY"),
                 status: "confirmed",
@@ -283,29 +186,63 @@ export default function Counselling() {
                     </form>
                 </div>
 
+                {/* Crisis Resources Banner */}
+                {crisisText && (
+                    <div className="bg-red-50 border-2 border-red-300 rounded-2xl p-4 mb-4 flex items-start gap-3">
+                        <Heart size={22} className="text-red-500 shrink-0 mt-0.5" />
+                        <p className="text-red-700 font-semibold text-sm">{crisisText}</p>
+                    </div>
+                )}
+
                 {/* Booking Section */}
-                {showBooking && recommendedCounsellor && (
+                {messages.length > 1 && (
                     <div className="bg-white rounded-2xl shadow-md p-6 border-t-4 border-purple-500">
-                        <h3 className="font-bold text-[#0A1628] mb-1 flex items-center gap-2">
-                            <Calendar size={16} className="text-purple-500" />
-                            Book a Session with {recommendedCounsellor.name}
-                        </h3>
-                        <p className="text-sm text-gray-400 mb-4">{recommendedCounsellor.specialty}</p>
-                        <div className="flex flex-wrap gap-2">
-                            {recommendedCounsellor.slots.map((slot) => (
-                                <button
-                                    key={slot}
-                                    onClick={() => handleBook(slot)}
-                                    disabled={!!bookedSlot}
-                                    className={`px-4 py-2 rounded-xl text-sm font-medium border transition ${bookedSlot === slot
-                                        ? "bg-green-500 text-white border-green-500"
-                                        : "bg-purple-50 text-purple-600 border-purple-200 hover:bg-purple-500 hover:text-white"
-                                        }`}
-                                >
-                                    {bookedSlot === slot ? "✓ Booked" : slot}
-                                </button>
-                            ))}
-                        </div>
+                        {!showBooking ? (
+                            <button
+                                onClick={() => setShowBooking(true)}
+                                className="w-full border-2 border-dashed border-gray-200 text-gray-400 hover:border-purple-400 hover:text-purple-500 rounded-xl py-3 text-sm font-medium transition"
+                            >
+                                Want to talk to someone? Book a counsellor session →
+                            </button>
+                        ) : (
+                            <div>
+                                <h3 className="font-bold text-[#0A1628] mb-1 flex items-center gap-2">
+                                    <Calendar size={16} className="text-purple-500" />
+                                    Book a Session
+                                </h3>
+                                <p className="text-xs text-gray-500 mb-3 mt-2 font-medium">Choose a counsellor:</p>
+                                <div className="flex flex-wrap gap-2 mb-4">
+                                    {counsellors.map((c) => (
+                                        <button
+                                            key={c.name}
+                                            onClick={() => setSelectedCounsellor(c)}
+                                            className={`text-xs px-3 py-2 rounded-xl border transition text-left ${selectedCounsellor.name === c.name
+                                                ? "bg-purple-500 text-white border-purple-500"
+                                                : "bg-gray-50 text-gray-600 border-gray-200 hover:border-purple-300"
+                                                }`}
+                                        >
+                                            <div className="font-semibold">{c.name}</div>
+                                            <div className="opacity-80">{c.specialty}</div>
+                                        </button>
+                                    ))}
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                    {selectedCounsellor.slots.map((slot) => (
+                                        <button
+                                            key={slot}
+                                            onClick={() => handleBook(slot)}
+                                            disabled={!!bookedSlot}
+                                            className={`px-4 py-2 rounded-xl text-sm font-medium border transition ${bookedSlot === slot
+                                                ? "bg-green-500 text-white border-green-500"
+                                                : "bg-purple-50 text-purple-600 border-purple-200 hover:bg-purple-500 hover:text-white"
+                                                }`}
+                                        >
+                                            {bookedSlot === slot ? "✓ Booked" : slot}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -316,7 +253,7 @@ export default function Counselling() {
                 )}
 
                 <p className="text-center text-xs text-gray-400 mt-6">
-                    🔒 Private & confidential. Crisis support: <strong>Befrienders 03-7956 8145</strong>
+                    🔒 Private & confidential. This AI is a first step, not a replacement for a real counsellor.
                 </p>
             </div>
         </div>

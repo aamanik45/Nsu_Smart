@@ -1,4 +1,3 @@
-const admin = require("./_lib/firebaseAdmin");
 const { requireAuth } = require("./_lib/verifyAuth");
 const { getModel, parseJsonResponse, logRecommendationUse, setCors } = require("./_lib/gemini");
 
@@ -11,55 +10,39 @@ module.exports = async (req, res) => {
   if (!decoded) return;
 
   const craving = (req.body?.craving || "").trim();
+  const stalls = req.body?.stalls;
   if (!craving) return res.status(400).json({ error: "craving is required." });
-
-  const db = admin.firestore();
-  const menuSnap = await db
-    .collection("menuItems")
-    .where("available", "==", true)
-    .limit(200)
-    .get();
-
-  if (menuSnap.empty) {
-    return res.status(200).json({ matches: [], note: "No menu items are available right now." });
+  if (!Array.isArray(stalls) || stalls.length === 0) {
+    return res.status(400).json({ error: "stalls is required." });
   }
 
-  const vendorIds = [...new Set(menuSnap.docs.map((d) => d.data().vendorId))];
-  const vendorNames = {};
-  await Promise.all(
-    vendorIds.map(async (id) => {
-      const v = await db.doc(`vendorApplications/${id}`).get();
-      vendorNames[id] = v.exists ? v.data().name : "Unknown stall";
-    })
-  );
+  // Only send what Gemini needs to decide — id, name, cuisine, and a
+  // flat list of item names — never the full menu payload.
+  const stallSummaries = stalls.map((s) => ({
+    id: s.id,
+    name: s.name,
+    cuisine: s.cuisine,
+    items: (s.menu || []).flatMap((cat) => cat.items.map((i) => i.item)),
+  }));
 
-  const menuLines = menuSnap.docs.map((d) => {
-    const m = d.data();
-    return `- id:${d.id} | ${m.name} (${vendorNames[m.vendorId]}) | ${m.category} | ৳${m.price} | ${m.description || ""}`;
-  });
+  const prompt = `A student says they want: "${craving}"
 
-  const prompt = `A student wants: "${craving}"
+Here are the ONLY stalls actually open today, with their cuisine and menu items. Pick which stalls (by id) are a good match — never invent a stall or dish that isn't listed. Understand intent, not just keywords (e.g. "something spicy" could match a curry or spicy ramen even if the word "spicy" isn't literally in an item name).
 
-Here is the ONLY food actually available right now. Recommend up to 3 items from this exact list that best match — never invent an item that isn't listed:
-${menuLines.join("\n")}
+${stallSummaries.map((s) => `- id:${s.id} | ${s.name} (${s.cuisine}) | items: ${s.items.join(", ")}`).join("\n")}
 
 Reply with ONLY raw JSON, no markdown fences:
-{"matches": [{"id": "<id from the list>", "reason": "<short reason, under 20 words>"}]}
-If nothing on the list is a reasonable match, return {"matches": []}.`;
+{"matchIds": [<ids of matching stalls, best match first>], "message": "<one warm, short sentence about what you found, under 25 words, with an emoji>"}
+If nothing is a good match, return {"matchIds": [], "message": "<a short friendly sentence saying nothing matched, with suggestions>"}`;
 
   try {
     const result = await getModel().generateContent(prompt);
     const parsed = parseJsonResponse(result.response.text());
-
-    const byId = Object.fromEntries(
-      menuSnap.docs.map((d) => [d.id, { id: d.id, ...d.data(), vendorName: vendorNames[d.data().vendorId] }])
-    );
-    const matches = (parsed.matches || [])
-      .filter((m) => byId[m.id])
-      .map((m) => ({ ...byId[m.id], reason: m.reason }));
-
     await logRecommendationUse();
-    res.status(200).json({ matches });
+    res.status(200).json({
+      matchIds: Array.isArray(parsed.matchIds) ? parsed.matchIds : [],
+      message: parsed.message || "",
+    });
   } catch (err) {
     console.error("findFood failed:", err);
     res.status(500).json({ error: "Couldn't search the menu right now." });

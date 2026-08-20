@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { auth } from "../firebase/config";
 import { UtensilsCrossed, Search, Loader, Star, Clock, ChevronDown, ChevronUp, X } from "lucide-react";
 
 const stalls = [
@@ -238,37 +239,42 @@ export default function Cafeteria() {
         e.preventDefault();
         if (!query.trim()) return;
         setLoading(true);
+        setAiMessage("");
 
-        await new Promise((r) => setTimeout(r, 1000));
+        try {
+            const user = auth.currentUser;
+            if (!user) {
+                setAiMessage("Please sign in again.");
+                setLoading(false);
+                return;
+            }
+            const idToken = await user.getIdToken();
 
-        const q = query.toLowerCase();
-        const matched = stalls.filter((stall) =>
-            stall.foods.some((food) => food.includes(q) || q.includes(food)) ||
-            stall.cuisine.toLowerCase().includes(q) ||
-            stall.name.toLowerCase().includes(q) ||
-            stall.menu.some((cat) => cat.items.some((i) => i.item.toLowerCase().includes(q)))
-        );
+            const response = await fetch("/api/findFood", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({ craving: query, stalls }),
+            });
 
-        const messages = {
-            rice: "Great choice! Here are all stalls serving rice dishes today 🍚",
-            burger: "Craving a burger? Here's where to get the best ones on campus! 🍔",
-            noodles: "Noodle lover? These stalls have got you covered! 🍜",
-            curry: "Spicy curry fans — you're in luck today! 🍛",
-            healthy: "Great that you're eating healthy! Here are your best options 🥗",
-            ramen: "Ramen time! Tokyo Bites has the best on campus 🍜",
-            sushi: "Sushi cravings? Head to Tokyo Bites! 🍣",
-            roti: "Fresh roti canai available right now! 🫓",
-            chicken: "Chicken dishes available across multiple stalls today! 🍗",
-        };
+            if (!response.ok) throw new Error(`Server returned ${response.status}`);
 
-        const matchedMsg = Object.keys(messages).find((k) => q.includes(k));
-        setAiMessage(
-            matched.length > 0
-                ? matchedMsg ? messages[matchedMsg] : `Found ${matched.length} stall${matched.length > 1 ? "s" : ""} serving "${query}" today! 🍽️`
-                : `No stalls found for "${query}". Try: rice, burger, noodles, roti, sushi`
-        );
-        setSearchResults(matched);
-        setLoading(false);
+            const data = await response.json();
+            const matched = stalls.filter((s) => data.matchIds.includes(s.id));
+            // Preserve the AI's ranking order rather than the original array order.
+            matched.sort((a, b) => data.matchIds.indexOf(a.id) - data.matchIds.indexOf(b.id));
+
+            setAiMessage(data.message);
+            setSearchResults(matched);
+        } catch (err) {
+            console.error(err);
+            setAiMessage("Couldn't search right now — please try again.");
+            setSearchResults([]);
+        } finally {
+            setLoading(false);
+        }
     };
 
     const clearSearch = () => {
