@@ -3,6 +3,7 @@ import { GraduationCap, LogOut, LogIn } from "lucide-react";
 import { auth } from "../firebase/config";
 import { signOut, onAuthStateChanged } from "firebase/auth";
 import { useState, useEffect } from "react";
+import NotificationBell from "./NotificationBell";
 
 export default function Navbar() {
     const [user, setUser] = useState(null);
@@ -37,6 +38,7 @@ export default function Navbar() {
                         <Link to="/counselling" className="hover:text-teal-400 transition">Counselling</Link>
                         <Link to="/schedule" className="hover:text-teal-400 transition">My Schedule</Link>
                         <Link to="/bookings" className="hover:text-teal-400 transition">My Bookings</Link>
+                        <NotificationBell />
                     </>
                 )}
 
