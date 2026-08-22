@@ -1,8 +1,10 @@
 import { useState, useRef, useEffect } from "react";
-import { Stethoscope, Send, Calendar, CheckCircle, AlertTriangle } from "lucide-react";
+import { Stethoscope, Send, Calendar, AlertTriangle, Hourglass } from "lucide-react";
 import { db, auth } from "../firebase/config";
-import { collection, addDoc, serverTimestamp } from "firebase/firestore";
-import { checkScheduleConflict } from "../utils/checkConflict";
+import {
+    collection, addDoc, serverTimestamp,
+    query, where, onSnapshot,
+} from "firebase/firestore";
 
 const doctors = [
     { name: "Dr. Sarah Ahmed", specialty: "General Practitioner", slots: ["9:00 AM", "10:00 AM", "2:00 PM", "3:00 PM"] },
@@ -11,6 +13,8 @@ const doctors = [
     { name: "Dr. Fatimah Zahra", specialty: "Psychologist", slots: ["9:00 AM", "11:00 AM", "2:00 PM"] },
 ];
 
+const todayKey = new Date().toLocaleDateString("en-MY");
+
 export default function Medical() {
     const [messages, setMessages] = useState([
         { from: "bot", text: "Hi! I'm your NSU Medical AI 🏥 Describe your symptoms and I'll give you some general guidance — and help you book a doctor if you'd like." },
@@ -18,16 +22,35 @@ export default function Medical() {
     const [input, setInput] = useState("");
     const [loading, setLoading] = useState(false);
     const [emergency, setEmergency] = useState(false);
-    const [bookedSlot, setBookedSlot] = useState(null);
-    const [confirmed, setConfirmed] = useState(false);
     const [showDoctor, setShowDoctor] = useState(false);
     const [selectedDoctor, setSelectedDoctor] = useState(doctors[0]);
-    const [conflictWarning, setConflictWarning] = useState(null);
+    const [slotState, setSlotState] = useState({});
+    const [toast, setToast] = useState(null);
     const bottomRef = useRef(null);
 
     useEffect(() => {
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    }, [messages]);
+    }, [messages, loading]);
+
+    // Live listener across all doctors — a slot locks for everyone the
+    // instant one student requests it.
+    useEffect(() => {
+        const q = query(
+            collection(db, "bookings"),
+            where("type", "==", "Medical"),
+            where("date", "==", todayKey),
+            where("status", "in", ["pending", "confirmed"])
+        );
+        const unsub = onSnapshot(q, (snapshot) => {
+            const next = {};
+            snapshot.docs.forEach((doc) => {
+                const d = doc.data();
+                next[`${d.facility}-${d.slot}`] = { status: d.status, userId: d.userId };
+            });
+            setSlotState(next);
+        });
+        return () => unsub();
+    }, []);
 
     const handleCheck = async (e) => {
         e.preventDefault();
@@ -74,19 +97,6 @@ export default function Medical() {
     };
 
     const handleBook = async (slot) => {
-        const conflict = await checkScheduleConflict(slot);
-        if (conflict) {
-            setConflictWarning({ conflict, slot });
-            return;
-        }
-        confirmBooking(slot);
-    };
-
-    const confirmBooking = async (slot) => {
-        setBookedSlot(slot);
-        setConfirmed(true);
-        setConflictWarning(null);
-        setTimeout(() => setConfirmed(false), 3000);
         try {
             await addDoc(collection(db, "bookings"), {
                 userId: auth.currentUser?.uid,
@@ -94,14 +104,18 @@ export default function Medical() {
                 type: "Medical",
                 facility: selectedDoctor.name,
                 slot,
-                date: new Date().toLocaleDateString("en-MY"),
-                status: "confirmed",
+                date: todayKey,
+                status: "pending",
                 createdAt: serverTimestamp(),
             });
+            setToast(`Request sent to ${selectedDoctor.name} at ${slot} — waiting for admin approval`);
+            setTimeout(() => setToast(null), 3500);
         } catch (err) {
             console.error(err);
         }
     };
+
+    const myUid = auth.currentUser?.uid;
 
     return (
         <div className="min-h-screen bg-[#F0F9FF]">
@@ -174,7 +188,6 @@ export default function Medical() {
                         </button>
                     </form>
 
-                    {/* Quick symptoms */}
                     <div className="px-4 pb-4 flex flex-wrap gap-2">
                         {["Headache", "Runny nose", "Fever", "Tired", "Stomach ache", "Tooth pain", "Eye pain", "Chest pain"].map((s) => (
                             <button
@@ -198,7 +211,7 @@ export default function Medical() {
                     </div>
                 )}
 
-                {/* Book Doctor */}
+                {/* Book Doctor — live locked slots */}
                 {messages.length > 1 && (
                     <div className="bg-white rounded-2xl shadow-md border border-gray-100 p-5">
                         {!showDoctor ? (
@@ -230,63 +243,50 @@ export default function Medical() {
                                     <Calendar size={12} /> Available slots today:
                                 </p>
                                 <div className="flex flex-wrap gap-2">
-                                    {selectedDoctor.slots.map((slot) => (
-                                        <button
-                                            key={slot}
-                                            onClick={() => handleBook(slot)}
-                                            disabled={!!bookedSlot}
-                                            className={`px-4 py-2 rounded-xl text-sm font-medium border transition ${bookedSlot === slot
-                                                ? "bg-green-500 text-white border-green-500"
-                                                : "bg-white text-red-500 border-red-200 hover:bg-red-500 hover:text-white"
-                                                }`}
-                                        >
-                                            {bookedSlot === slot ? "✓ Booked" : slot}
-                                        </button>
-                                    ))}
+                                    {selectedDoctor.slots.map((slot) => {
+                                        const key = `${selectedDoctor.name}-${slot}`;
+                                        const state = slotState[key];
+                                        const isMine = state && state.userId === myUid;
+                                        const isPendingMine = isMine && state.status === "pending";
+                                        const isConfirmedMine = isMine && state.status === "confirmed";
+                                        const isTakenByOther = state && !isMine;
+                                        const locked = !!state;
+
+                                        let classes = "px-4 py-2 rounded-xl text-sm font-medium border transition ";
+                                        let label = slot;
+                                        if (isConfirmedMine) {
+                                            classes += "bg-green-500 text-white border-green-500";
+                                            label = `${slot} ✓`;
+                                        } else if (isPendingMine) {
+                                            classes += "bg-amber-50 text-amber-600 border-amber-300";
+                                            label = `${slot} · Pending`;
+                                        } else if (isTakenByOther) {
+                                            classes += "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed";
+                                        } else {
+                                            classes += "bg-white text-red-500 border-red-200 hover:bg-red-500 hover:text-white";
+                                        }
+
+                                        return (
+                                            <button
+                                                key={slot}
+                                                onClick={() => !locked && handleBook(slot)}
+                                                disabled={locked}
+                                                className={classes}
+                                            >
+                                                {label}
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
                         )}
                     </div>
                 )}
 
-                {/* Confirmation Toast */}
-                {confirmed && (
-                    <div className="fixed top-6 right-6 bg-green-500 text-white px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 z-50">
-                        <CheckCircle size={18} /> Appointment booked at {bookedSlot}!
-                    </div>
-                )}
-                {conflictWarning && (
-                    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 px-4">
-                        <div className="bg-white rounded-2xl shadow-xl p-6 max-w-sm w-full">
-                            <div className="text-center mb-4">
-                                <div className="w-14 h-14 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-3">
-                                    <span className="text-2xl">⚠️</span>
-                                </div>
-                                <h3 className="text-lg font-bold text-[#0A1628] mb-1">Class Conflict!</h3>
-                                <p className="text-gray-400 text-sm">
-                                    You have <span className="font-semibold text-amber-600">{conflictWarning.conflict.name}</span> at this time.
-                                </p>
-                                <p className="text-gray-300 text-xs mt-1">
-                                    {conflictWarning.conflict.startTime} – {conflictWarning.conflict.endTime}
-                                    {conflictWarning.conflict.room && ` | ${conflictWarning.conflict.room}`}
-                                </p>
-                            </div>
-                            <p className="text-center text-sm text-gray-400 mb-5">Do you still want to book this appointment at <span className="font-semibold text-[#0A1628]">{conflictWarning.slot}</span>?</p>
-                            <div className="flex gap-3">
-                                <button
-                                    onClick={() => setConflictWarning(null)}
-                                    className="flex-1 border border-gray-200 text-gray-500 font-semibold py-2.5 rounded-xl hover:bg-gray-50 transition text-sm"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    onClick={() => confirmBooking(conflictWarning.slot)}
-                                    className="flex-1 bg-amber-500 hover:bg-amber-600 text-white font-semibold py-2.5 rounded-xl transition text-sm"
-                                >
-                                    Book Anyway
-                                </button>
-                            </div>
-                        </div>
+                {/* Request-sent toast */}
+                {toast && (
+                    <div className="fixed top-6 right-6 bg-amber-500 text-white px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 z-50">
+                        <Hourglass size={18} /> {toast}
                     </div>
                 )}
 

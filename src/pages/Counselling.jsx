@@ -1,13 +1,18 @@
 import { useState, useRef, useEffect } from "react";
-import { MessageCircle, Send, Calendar, CheckCircle, Heart } from "lucide-react";
+import { MessageCircle, Send, Calendar, Heart } from "lucide-react";
 import { db, auth } from "../firebase/config";
-import { collection, addDoc, serverTimestamp } from "firebase/firestore";
+import {
+    collection, addDoc, serverTimestamp,
+    query, where, onSnapshot,
+} from "firebase/firestore";
 
 const counsellors = [
     { name: "Ms. Nadia Hassan", specialty: "Stress & Anxiety", slots: ["10:00 AM", "12:00 PM", "3:00 PM"] },
     { name: "Mr. Daniel Lim", specialty: "Academic Pressure", slots: ["9:00 AM", "11:00 AM", "2:00 PM"] },
     { name: "Dr. Priya Nair", specialty: "Depression & Mood", slots: ["10:00 AM", "1:00 PM", "4:00 PM"] },
 ];
+
+const todayKey = new Date().toLocaleDateString("en-MY");
 
 export default function Counselling() {
     const [messages, setMessages] = useState([
@@ -17,14 +22,32 @@ export default function Counselling() {
     const [loading, setLoading] = useState(false);
     const [showBooking, setShowBooking] = useState(false);
     const [selectedCounsellor, setSelectedCounsellor] = useState(counsellors[0]);
-    const [bookedSlot, setBookedSlot] = useState(null);
-    const [confirmed, setConfirmed] = useState(false);
     const [crisisText, setCrisisText] = useState(null);
+    const [slotState, setSlotState] = useState({});
     const bottomRef = useRef(null);
 
     useEffect(() => {
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    }, [messages]);
+    }, [messages, loading]);
+
+    // Live listener across all counsellors.
+    useEffect(() => {
+        const q = query(
+            collection(db, "bookings"),
+            where("type", "==", "Counselling"),
+            where("date", "==", todayKey),
+            where("status", "in", ["pending", "confirmed"])
+        );
+        const unsub = onSnapshot(q, (snapshot) => {
+            const next = {};
+            snapshot.docs.forEach((doc) => {
+                const d = doc.data();
+                next[`${d.facility}-${d.slot}`] = { status: d.status, userId: d.userId };
+            });
+            setSlotState(next);
+        });
+        return () => unsub();
+    }, []);
 
     const handleSend = async (e) => {
         e.preventDefault();
@@ -45,7 +68,6 @@ export default function Counselling() {
             }
             const idToken = await user.getIdToken();
 
-            // Send recent history for context — small window only.
             const history = [...messages, userMsg]
                 .slice(-6)
                 .map((m) => ({ role: m.from === "user" ? "user" : "bot", text: m.text }));
@@ -77,14 +99,6 @@ export default function Counselling() {
     };
 
     const handleBook = async (slot) => {
-        setBookedSlot(slot);
-        setConfirmed(true);
-        setMessages((prev) => [...prev, {
-            from: "bot",
-            text: `✅ Your session with ${selectedCounsellor.name} is booked at ${slot}. You're taking a great step for yourself 💙`,
-        }]);
-        setTimeout(() => setConfirmed(false), 3000);
-
         try {
             await addDoc(collection(db, "bookings"), {
                 userId: auth.currentUser?.uid,
@@ -92,14 +106,20 @@ export default function Counselling() {
                 type: "Counselling",
                 facility: selectedCounsellor.name,
                 slot: slot,
-                date: new Date().toLocaleDateString("en-MY"),
-                status: "confirmed",
+                date: todayKey,
+                status: "pending",
                 createdAt: serverTimestamp(),
             });
+            setMessages((prev) => [...prev, {
+                from: "bot",
+                text: `Your request for ${selectedCounsellor.name} at ${slot} has been sent — you'll be notified once it's confirmed 💙`,
+            }]);
         } catch (err) {
             console.error("Error saving booking:", err);
         }
     };
+
+    const myUid = auth.currentUser?.uid;
 
     return (
         <div className="min-h-screen bg-[#F0F9FF]">
@@ -154,7 +174,6 @@ export default function Counselling() {
                         <div ref={bottomRef} />
                     </div>
 
-                    {/* Quick feeling buttons */}
                     <div className="px-4 pt-3 pb-2 flex flex-wrap gap-2 border-t border-gray-100">
                         {["I feel stressed", "I can't focus", "I feel sad", "I'm homesick", "I feel anxious", "I can't sleep"].map((s) => (
                             <button
@@ -194,7 +213,7 @@ export default function Counselling() {
                     </div>
                 )}
 
-                {/* Booking Section */}
+                {/* Booking Section — live locked slots */}
                 {messages.length > 1 && (
                     <div className="bg-white rounded-2xl shadow-md p-6 border-t-4 border-purple-500">
                         {!showBooking ? (
@@ -227,28 +246,43 @@ export default function Counselling() {
                                     ))}
                                 </div>
                                 <div className="flex flex-wrap gap-2">
-                                    {selectedCounsellor.slots.map((slot) => (
-                                        <button
-                                            key={slot}
-                                            onClick={() => handleBook(slot)}
-                                            disabled={!!bookedSlot}
-                                            className={`px-4 py-2 rounded-xl text-sm font-medium border transition ${bookedSlot === slot
-                                                ? "bg-green-500 text-white border-green-500"
-                                                : "bg-purple-50 text-purple-600 border-purple-200 hover:bg-purple-500 hover:text-white"
-                                                }`}
-                                        >
-                                            {bookedSlot === slot ? "✓ Booked" : slot}
-                                        </button>
-                                    ))}
+                                    {selectedCounsellor.slots.map((slot) => {
+                                        const key = `${selectedCounsellor.name}-${slot}`;
+                                        const state = slotState[key];
+                                        const isMine = state && state.userId === myUid;
+                                        const isPendingMine = isMine && state.status === "pending";
+                                        const isConfirmedMine = isMine && state.status === "confirmed";
+                                        const isTakenByOther = state && !isMine;
+                                        const locked = !!state;
+
+                                        let classes = "px-4 py-2 rounded-xl text-sm font-medium border transition ";
+                                        let label = slot;
+                                        if (isConfirmedMine) {
+                                            classes += "bg-green-500 text-white border-green-500";
+                                            label = `${slot} ✓`;
+                                        } else if (isPendingMine) {
+                                            classes += "bg-amber-50 text-amber-600 border-amber-300";
+                                            label = `${slot} · Pending`;
+                                        } else if (isTakenByOther) {
+                                            classes += "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed";
+                                        } else {
+                                            classes += "bg-purple-50 text-purple-600 border-purple-200 hover:bg-purple-500 hover:text-white";
+                                        }
+
+                                        return (
+                                            <button
+                                                key={slot}
+                                                onClick={() => !locked && handleBook(slot)}
+                                                disabled={locked}
+                                                className={classes}
+                                            >
+                                                {label}
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
                         )}
-                    </div>
-                )}
-
-                {confirmed && (
-                    <div className="fixed top-6 right-6 bg-green-500 text-white px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 z-50">
-                        <CheckCircle size={18} /> Session booked at {bookedSlot}!
                     </div>
                 )}
 

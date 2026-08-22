@@ -1,7 +1,10 @@
-import { useState } from "react";
-import { Dumbbell, Clock, CheckCircle, XCircle, Calendar } from "lucide-react";
+import { useState, useEffect } from "react";
+import { Dumbbell, Clock, Calendar, Hourglass, Ban, Check } from "lucide-react";
 import { db, auth } from "../firebase/config";
-import { collection, addDoc, serverTimestamp } from "firebase/firestore";
+import {
+    collection, addDoc, serverTimestamp,
+    query, where, onSnapshot,
+} from "firebase/firestore";
 import { checkScheduleConflict } from "../utils/checkConflict";
 
 const courts = [
@@ -15,16 +18,39 @@ const courts = [
 const today = new Date().toLocaleDateString("en-MY", {
     weekday: "long", year: "numeric", month: "long", day: "numeric"
 });
+// Must match the format bookings are written with elsewhere in the app.
+const todayKey = new Date().toLocaleDateString("en-MY");
 
 export default function Sports() {
-    const [booked, setBooked] = useState({});
-    const [confirmed, setConfirmed] = useState(null);
+    // key: "Court Name-Slot" -> { status, userId }
+    const [slotState, setSlotState] = useState({});
     const [aiSuggestion, setAiSuggestion] = useState("");
     const [suggestedFacility, setSuggestedFacility] = useState(null);
     const [suggestedSlot, setSuggestedSlot] = useState(null);
     const [loadingAI, setLoadingAI] = useState(false);
     const [aiError, setAiError] = useState("");
     const [conflictWarning, setConflictWarning] = useState(null);
+    const [toast, setToast] = useState(null);
+
+    // Live listener — any pending/confirmed Sports booking today locks
+    // that slot for every student, updating in real time.
+    useEffect(() => {
+        const q = query(
+            collection(db, "bookings"),
+            where("type", "==", "Sports"),
+            where("date", "==", todayKey),
+            where("status", "in", ["pending", "confirmed"])
+        );
+        const unsub = onSnapshot(q, (snapshot) => {
+            const next = {};
+            snapshot.docs.forEach((doc) => {
+                const d = doc.data();
+                next[`${d.facility}-${d.slot}`] = { status: d.status, userId: d.userId };
+            });
+            setSlotState(next);
+        });
+        return () => unsub();
+    }, []);
 
     const handleBook = async (courtName, slot) => {
         const conflict = await checkScheduleConflict(slot);
@@ -36,11 +62,7 @@ export default function Sports() {
     };
 
     const confirmBooking = async (courtName, slot) => {
-        const key = `${courtName}-${slot}`;
-        setBooked((prev) => ({ ...prev, [key]: true }));
-        setConfirmed(`${courtName} at ${slot}`);
         setConflictWarning(null);
-        setTimeout(() => setConfirmed(null), 3000);
         try {
             await addDoc(collection(db, "bookings"), {
                 userId: auth.currentUser?.uid,
@@ -48,18 +70,18 @@ export default function Sports() {
                 type: "Sports",
                 facility: courtName,
                 slot,
-                date: new Date().toLocaleDateString("en-MY"),
-                status: "confirmed",
+                date: todayKey,
+                status: "pending",
                 createdAt: serverTimestamp(),
             });
+            setToast(`Request sent for ${courtName} at ${slot} — waiting for admin approval`);
+            setTimeout(() => setToast(null), 3500);
         } catch (err) {
             console.error(err);
         }
     };
 
-    const isBooked = (courtName, slot) => booked[`${courtName}-${slot}`];
-    const isSuggested = (courtName, slot) =>
-        suggestedFacility === courtName && suggestedSlot === slot;
+    const myUid = auth.currentUser?.uid;
 
     const handleAISuggest = async () => {
         setLoadingAI(true);
@@ -88,9 +110,7 @@ export default function Sports() {
                 }),
             });
 
-            if (!response.ok) {
-                throw new Error(`Server returned ${response.status}`);
-            }
+            if (!response.ok) throw new Error(`Server returned ${response.status}`);
 
             const data = await response.json();
             setSuggestedFacility(data.facility);
@@ -142,10 +162,10 @@ export default function Sports() {
                     )}
                 </div>
 
-                {/* Confirmed Toast */}
-                {confirmed && (
-                    <div className="fixed top-6 right-6 bg-green-500 text-white px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 z-50 animate-bounce">
-                        <CheckCircle size={18} /> Booked: {confirmed}
+                {/* Request-sent toast */}
+                {toast && (
+                    <div className="fixed top-6 right-6 bg-amber-500 text-white px-6 py-3 rounded-xl shadow-lg flex items-center gap-2 z-50">
+                        <Hourglass size={18} /> {toast}
                     </div>
                 )}
 
@@ -159,24 +179,45 @@ export default function Sports() {
                             </div>
                             <div className="flex flex-wrap gap-3">
                                 {court.slots.map((slot) => {
-                                    const isSlotBooked = isBooked(court.name, slot);
-                                    const isSlotSuggested = isSuggested(court.name, slot);
+                                    const key = `${court.name}-${slot}`;
+                                    const state = slotState[key];
+                                    const isMine = state && state.userId === myUid;
+                                    const isPendingMine = isMine && state.status === "pending";
+                                    const isConfirmedMine = isMine && state.status === "confirmed";
+                                    const isTakenByOther = state && !isMine;
+                                    const isSuggested = suggestedFacility === court.name && suggestedSlot === slot && !state;
+                                    const locked = !!state;
+
+                                    let classes = "flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium transition border ";
+                                    let icon = <Clock size={14} />;
+                                    let label = slot;
+
+                                    if (isConfirmedMine) {
+                                        classes += "bg-green-500 text-white border-green-500";
+                                        icon = <Check size={14} />;
+                                        label = `${slot} ✓`;
+                                    } else if (isPendingMine) {
+                                        classes += "bg-amber-50 text-amber-600 border-amber-300";
+                                        icon = <Hourglass size={14} />;
+                                        label = `${slot} · Pending`;
+                                    } else if (isTakenByOther) {
+                                        classes += "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed";
+                                        icon = <Ban size={14} />;
+                                    } else if (isSuggested) {
+                                        classes += "bg-blue-500 text-white border-blue-500";
+                                    } else {
+                                        classes += "bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-500 hover:text-white hover:border-blue-500";
+                                    }
+
                                     return (
                                         <button
                                             key={slot}
-                                            onClick={() => !isSlotBooked && handleBook(court.name, slot)}
-                                            disabled={isSlotBooked}
-                                            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium transition border ${isSlotBooked
-                                                ? "bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed"
-                                                : isSlotSuggested
-                                                    ? "bg-teal-500 text-white border-teal-500"
-                                                    : "bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-500 hover:text-white hover:border-blue-500"
-                                                }`}
+                                            onClick={() => !locked && handleBook(court.name, slot)}
+                                            disabled={locked}
+                                            className={classes}
                                         >
-                                            {isSlotBooked ? <XCircle size={14} /> : <Clock size={14} />}
-                                            {slot}
-                                            {isSlotBooked && <span className="text-xs">(Booked)</span>}
-                                            {isSlotSuggested && !isSlotBooked && <span className="text-xs">✨</span>}
+                                            {icon}
+                                            {label}
                                         </button>
                                     );
                                 })}
@@ -186,7 +227,7 @@ export default function Sports() {
                 </div>
             </div>
 
-            {/* Conflict Warning Modal — outside the map */}
+            {/* Conflict Warning Modal */}
             {conflictWarning && (
                 <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 px-4">
                     <div className="bg-white rounded-2xl shadow-xl p-6 max-w-sm w-full">
