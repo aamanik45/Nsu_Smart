@@ -7,7 +7,7 @@ import {
 import {
     Calendar, Clock, CheckCircle,
     XCircle, Dumbbell, Stethoscope,
-    MessageCircle, Loader
+    MessageCircle, Loader, Hourglass
 } from "lucide-react";
 
 const typeConfig = {
@@ -31,6 +31,7 @@ const typeConfig = {
 export default function MyBookings() {
     const [bookings, setBookings] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [cancelling, setCancelling] = useState(null);
 
     useEffect(() => {
@@ -43,14 +44,26 @@ export default function MyBookings() {
             orderBy("createdAt", "desc")
         );
 
-        const unsub = onSnapshot(q, (snapshot) => {
-            const data = snapshot.docs.map((doc) => ({
-                id: doc.id,
-                ...doc.data(),
-            }));
-            setBookings(data);
-            setLoading(false);
-        });
+        const unsub = onSnapshot(
+            q,
+            (snapshot) => {
+                const data = snapshot.docs.map((doc) => ({
+                    id: doc.id,
+                    ...doc.data(),
+                }));
+                setBookings(data);
+                setLoading(false);
+                setLoadError(false);
+            },
+            (err) => {
+                // Previously unhandled — a missing Firestore index (or
+                // any other listener failure) left this page stuck on
+                // the loading spinner forever with no visible error.
+                console.error("MyBookings listener failed:", err);
+                setLoading(false);
+                setLoadError(true);
+            }
+        );
 
         return () => unsub();
     }, []);
@@ -68,8 +81,54 @@ export default function MyBookings() {
         }
     };
 
+    const pending = bookings.filter((b) => b.status === "pending");
     const active = bookings.filter((b) => b.status === "confirmed");
+    const declined = bookings.filter((b) => b.status === "declined");
     const cancelled = bookings.filter((b) => b.status === "cancelled");
+
+    const renderBookingRow = (b, { showCancel, opacity }) => {
+        const cfg = typeConfig[b.type] || typeConfig.Sports;
+        return (
+            <div
+                key={b.id}
+                className={`bg-white rounded-2xl shadow-md p-5 border-l-4 ${cfg.color} flex items-center justify-between ${opacity ? "opacity-60" : ""}`}
+            >
+                <div className="flex items-center gap-4">
+                    <div className="bg-gray-50 rounded-xl p-3">
+                        {cfg.icon}
+                    </div>
+                    <div>
+                        <div className="flex items-center gap-2 mb-1">
+                            <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${cfg.badge}`}>
+                                {b.type}
+                            </span>
+                        </div>
+                        <p className={`font-bold text-[#0A1628] ${opacity ? "line-through" : ""}`}>{b.facility}</p>
+                        <div className="flex items-center gap-3 mt-1 text-sm text-gray-400">
+                            <span className="flex items-center gap-1">
+                                <Calendar size={12} /> {b.date}
+                            </span>
+                            <span className="flex items-center gap-1">
+                                <Clock size={12} /> {b.slot}
+                            </span>
+                        </div>
+                    </div>
+                </div>
+                {showCancel && (
+                    <button
+                        onClick={() => handleCancel(b.id)}
+                        disabled={cancelling === b.id}
+                        className="text-sm text-red-400 hover:text-red-600 border border-red-200 hover:border-red-400 px-4 py-2 rounded-xl transition disabled:opacity-50 flex items-center gap-1"
+                    >
+                        {cancelling === b.id
+                            ? <Loader size={14} className="animate-spin" />
+                            : <XCircle size={14} />}
+                        Cancel
+                    </button>
+                )}
+            </div>
+        );
+    };
 
     return (
         <div className="min-h-screen bg-[#F0F9FF]">
@@ -90,7 +149,13 @@ export default function MyBookings() {
                     </div>
                 )}
 
-                {!loading && bookings.length === 0 && (
+                {loadError && (
+                    <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl px-5 py-4 mb-6">
+                        Couldn't load your bookings right now. Please refresh, or try again shortly.
+                    </div>
+                )}
+
+                {!loading && !loadError && bookings.length === 0 && (
                     <div className="text-center py-20">
                         <Calendar size={48} className="text-gray-300 mx-auto mb-4" />
                         <p className="text-gray-400 text-lg font-medium">No bookings yet</p>
@@ -98,57 +163,46 @@ export default function MyBookings() {
                     </div>
                 )}
 
-                {/* Active Bookings */}
-                {active.length > 0 && (
+                {/* Pending Requests */}
+                {pending.length > 0 && (
                     <div className="mb-8">
                         <h2 className="text-lg font-bold text-[#0A1628] mb-4 flex items-center gap-2">
-                            <CheckCircle size={18} className="text-green-500" />
-                            Upcoming Bookings ({active.length})
+                            <Hourglass size={18} className="text-amber-500" />
+                            Pending Approval ({pending.length})
                         </h2>
                         <div className="space-y-4">
-                            {active.map((b) => {
-                                const cfg = typeConfig[b.type] || typeConfig.Sports;
-                                return (
-                                    <div key={b.id} className={`bg-white rounded-2xl shadow-md p-5 border-l-4 ${cfg.color} flex items-center justify-between`}>
-                                        <div className="flex items-center gap-4">
-                                            <div className="bg-gray-50 rounded-xl p-3">
-                                                {cfg.icon}
-                                            </div>
-                                            <div>
-                                                <div className="flex items-center gap-2 mb-1">
-                                                    <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${cfg.badge}`}>
-                                                        {b.type}
-                                                    </span>
-                                                </div>
-                                                <p className="font-bold text-[#0A1628]">{b.facility}</p>
-                                                <div className="flex items-center gap-3 mt-1 text-sm text-gray-400">
-                                                    <span className="flex items-center gap-1">
-                                                        <Calendar size={12} /> {b.date}
-                                                    </span>
-                                                    <span className="flex items-center gap-1">
-                                                        <Clock size={12} /> {b.slot}
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <button
-                                            onClick={() => handleCancel(b.id)}
-                                            disabled={cancelling === b.id}
-                                            className="text-sm text-red-400 hover:text-red-600 border border-red-200 hover:border-red-400 px-4 py-2 rounded-xl transition disabled:opacity-50 flex items-center gap-1"
-                                        >
-                                            {cancelling === b.id
-                                                ? <Loader size={14} className="animate-spin" />
-                                                : <XCircle size={14} />}
-                                            Cancel
-                                        </button>
-                                    </div>
-                                );
-                            })}
+                            {pending.map((b) => renderBookingRow(b, { showCancel: true, opacity: false }))}
                         </div>
                     </div>
                 )}
 
-                {/* Cancelled Bookings */}
+                {/* Confirmed */}
+                {active.length > 0 && (
+                    <div className="mb-8">
+                        <h2 className="text-lg font-bold text-[#0A1628] mb-4 flex items-center gap-2">
+                            <CheckCircle size={18} className="text-green-500" />
+                            Confirmed ({active.length})
+                        </h2>
+                        <div className="space-y-4">
+                            {active.map((b) => renderBookingRow(b, { showCancel: true, opacity: false }))}
+                        </div>
+                    </div>
+                )}
+
+                {/* Declined */}
+                {declined.length > 0 && (
+                    <div className="mb-8">
+                        <h2 className="text-lg font-bold text-gray-500 mb-4 flex items-center gap-2">
+                            <XCircle size={18} className="text-red-400" />
+                            Declined ({declined.length})
+                        </h2>
+                        <div className="space-y-3">
+                            {declined.map((b) => renderBookingRow(b, { showCancel: false, opacity: true }))}
+                        </div>
+                    </div>
+                )}
+
+                {/* Cancelled */}
                 {cancelled.length > 0 && (
                     <div>
                         <h2 className="text-lg font-bold text-gray-400 mb-4 flex items-center gap-2">
