@@ -6,13 +6,6 @@ import {
     query, where, onSnapshot,
 } from "firebase/firestore";
 
-const doctors = [
-    { name: "Dr. Sarah Ahmed", specialty: "General Practitioner", slots: ["9:00 AM", "10:00 AM", "2:00 PM", "3:00 PM"] },
-    { name: "Dr. Raj Kumar", specialty: "Dentist", slots: ["9:00 AM", "11:00 AM", "1:00 PM", "4:00 PM"] },
-    { name: "Dr. Lim Wei", specialty: "Eye Specialist", slots: ["10:00 AM", "12:00 PM", "3:00 PM"] },
-    { name: "Dr. Fatimah Zahra", specialty: "Psychologist", slots: ["9:00 AM", "11:00 AM", "2:00 PM"] },
-];
-
 const todayKey = new Date().toLocaleDateString("en-MY");
 
 export default function Medical() {
@@ -23,7 +16,12 @@ export default function Medical() {
     const [loading, setLoading] = useState(false);
     const [emergency, setEmergency] = useState(false);
     const [showDoctor, setShowDoctor] = useState(false);
-    const [selectedDoctor, setSelectedDoctor] = useState(doctors[0]);
+
+    // Live, admin-managed doctors — mirrors Sports' facilities query
+    const [doctors, setDoctors] = useState([]);
+    const [loadingDoctors, setLoadingDoctors] = useState(true);
+    const [selectedDoctor, setSelectedDoctor] = useState(null);
+
     const [slotState, setSlotState] = useState({});
     const [toast, setToast] = useState(null);
     const bottomRef = useRef(null);
@@ -31,6 +29,30 @@ export default function Medical() {
     useEffect(() => {
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages, loading]);
+
+    // Live, admin-managed doctors — only "active" ones show up, so one
+    // removed/edited in admin disappears from booking without a redeploy.
+    useEffect(() => {
+        const q = query(
+            collection(db, "facilities"),
+            where("type", "==", "Medical"),
+            where("status", "==", "active")
+        );
+        const unsub = onSnapshot(q, (snapshot) => {
+            const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+            setDoctors(docs);
+            setLoadingDoctors(false);
+
+            // Keep selection valid: pick a default once loaded, and fall
+            // back safely if the currently selected doctor was removed.
+            setSelectedDoctor((prev) => {
+                if (!prev) return docs[0] || null;
+                const stillExists = docs.some((d) => d.name === prev.name);
+                return stillExists ? prev : (docs[0] || null);
+            });
+        });
+        return () => unsub();
+    }, []);
 
     // Live listener across all doctors — a slot locks for everyone the
     // instant one student requests it.
@@ -96,19 +118,19 @@ export default function Medical() {
         }
     };
 
-    const handleBook = async (slot) => {
+    const handleBook = async (doctorName, slot) => {
         try {
             await addDoc(collection(db, "bookings"), {
                 userId: auth.currentUser?.uid,
                 userEmail: auth.currentUser?.email,
                 type: "Medical",
-                facility: selectedDoctor.name,
+                facility: doctorName,
                 slot,
                 date: todayKey,
                 status: "pending",
                 createdAt: serverTimestamp(),
             });
-            setToast(`Request sent to ${selectedDoctor.name} at ${slot} — waiting for admin approval`);
+            setToast(`Request sent to ${doctorName} at ${slot} — waiting for admin approval`);
             setTimeout(() => setToast(null), 3500);
         } catch (err) {
             console.error(err);
@@ -211,23 +233,35 @@ export default function Medical() {
                     </div>
                 )}
 
-                {/* Book Doctor — live locked slots */}
+                {/* Book Doctor — live data + live locked slots */}
                 {messages.length > 1 && (
                     <div className="bg-white rounded-2xl shadow-md border border-gray-100 p-5">
-                        {!showDoctor ? (
+                        {loadingDoctors && (
+                            <div className="text-center py-6 text-gray-300 text-sm">Loading doctors...</div>
+                        )}
+
+                        {!loadingDoctors && doctors.length === 0 && (
+                            <p className="text-center text-gray-400 text-sm py-4">
+                                No doctors are available for booking right now.
+                            </p>
+                        )}
+
+                        {!loadingDoctors && doctors.length > 0 && !showDoctor && (
                             <button
                                 onClick={() => setShowDoctor(true)}
                                 className="w-full border-2 border-dashed border-gray-200 text-gray-400 hover:border-red-400 hover:text-red-500 rounded-xl py-3 text-sm font-medium transition"
                             >
                                 Still not feeling better? Book a doctor appointment →
                             </button>
-                        ) : (
+                        )}
+
+                        {!loadingDoctors && doctors.length > 0 && showDoctor && selectedDoctor && (
                             <div>
                                 <p className="text-xs text-gray-500 mb-3 font-medium">Choose a doctor:</p>
                                 <div className="flex flex-wrap gap-2 mb-4">
                                     {doctors.map((doc) => (
                                         <button
-                                            key={doc.name}
+                                            key={doc.id}
                                             onClick={() => setSelectedDoctor(doc)}
                                             className={`text-xs px-3 py-2 rounded-xl border transition text-left ${selectedDoctor.name === doc.name
                                                 ? "bg-red-500 text-white border-red-500"
@@ -243,7 +277,7 @@ export default function Medical() {
                                     <Calendar size={12} /> Available slots today:
                                 </p>
                                 <div className="flex flex-wrap gap-2">
-                                    {selectedDoctor.slots.map((slot) => {
+                                    {(selectedDoctor.slots || []).map((slot) => {
                                         const key = `${selectedDoctor.name}-${slot}`;
                                         const state = slotState[key];
                                         const isMine = state && state.userId === myUid;
@@ -269,7 +303,7 @@ export default function Medical() {
                                         return (
                                             <button
                                                 key={slot}
-                                                onClick={() => !locked && handleBook(slot)}
+                                                onClick={() => !locked && handleBook(selectedDoctor.name, slot)}
                                                 disabled={locked}
                                                 className={classes}
                                             >
