@@ -7,22 +7,14 @@ import {
 } from "firebase/firestore";
 import { checkScheduleConflict } from "../utils/checkConflict";
 
-const courts = [
-    { id: 1, name: "Badminton Court 1", slots: ["8:00 AM", "9:00 AM", "11:00 AM", "2:00 PM", "4:00 PM"] },
-    { id: 2, name: "Badminton Court 2", slots: ["8:00 AM", "10:00 AM", "1:00 PM", "3:00 PM", "5:00 PM"] },
-    { id: 3, name: "Basketball Court", slots: ["9:00 AM", "11:00 AM", "2:00 PM", "4:00 PM", "6:00 PM"] },
-    { id: 4, name: "Futsal Court", slots: ["8:00 AM", "10:00 AM", "12:00 PM", "3:00 PM", "5:00 PM"] },
-    { id: 5, name: "Gym", slots: ["7:00 AM", "9:00 AM", "11:00 AM", "2:00 PM", "4:00 PM", "6:00 PM"] },
-];
-
 const today = new Date().toLocaleDateString("en-MY", {
     weekday: "long", year: "numeric", month: "long", day: "numeric"
 });
-// Must match the format bookings are written with elsewhere in the app.
 const todayKey = new Date().toLocaleDateString("en-MY");
 
 export default function Sports() {
-    // key: "Court Name-Slot" -> { status, userId }
+    const [courts, setCourts] = useState([]);
+    const [loadingCourts, setLoadingCourts] = useState(true);
     const [slotState, setSlotState] = useState({});
     const [aiSuggestion, setAiSuggestion] = useState("");
     const [suggestedFacility, setSuggestedFacility] = useState(null);
@@ -31,6 +23,21 @@ export default function Sports() {
     const [aiError, setAiError] = useState("");
     const [conflictWarning, setConflictWarning] = useState(null);
     const [toast, setToast] = useState(null);
+
+    // Live, admin-managed courts — only "active" facilities show up, so
+    // one under maintenance disappears from booking without a code change.
+    useEffect(() => {
+        const q = query(
+            collection(db, "facilities"),
+            where("type", "==", "Sports"),
+            where("status", "==", "active")
+        );
+        const unsub = onSnapshot(q, (snapshot) => {
+            setCourts(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+            setLoadingCourts(false);
+        });
+        return () => unsub();
+    }, []);
 
     // Live listener — any pending/confirmed Sports booking today locks
     // that slot for every student, updating in real time.
@@ -84,6 +91,7 @@ export default function Sports() {
     const myUid = auth.currentUser?.uid;
 
     const handleAISuggest = async () => {
+        if (courts.length === 0) return;
         setLoadingAI(true);
         setAiSuggestion("");
         setAiError("");
@@ -145,7 +153,7 @@ export default function Sports() {
                     <p className="text-gray-400 text-sm mb-4">Not sure when to book? Let AI suggest the best available slot!</p>
                     <button
                         onClick={handleAISuggest}
-                        disabled={loadingAI}
+                        disabled={loadingAI || courts.length === 0}
                         className="bg-blue-500 hover:bg-blue-600 text-white px-6 py-2.5 rounded-xl font-semibold text-sm transition disabled:opacity-50"
                     >
                         {loadingAI ? "Finding best slot..." : "✨ Suggest Best Slot"}
@@ -170,6 +178,17 @@ export default function Sports() {
                 )}
 
                 {/* Courts */}
+                {loadingCourts && (
+                    <div className="text-center py-16 text-gray-300 text-sm">Loading courts...</div>
+                )}
+
+                {!loadingCourts && courts.length === 0 && (
+                    <div className="text-center py-16 bg-white rounded-2xl border border-gray-100">
+                        <p className="text-gray-400 font-medium">No sports facilities are available for booking right now.</p>
+                        <p className="text-gray-300 text-sm mt-1">Check back soon!</p>
+                    </div>
+                )}
+
                 <div className="space-y-6">
                     {courts.map((court) => (
                         <div key={court.id} className="bg-white rounded-2xl shadow-md p-6">
@@ -178,7 +197,7 @@ export default function Sports() {
                                 <h3 className="text-lg font-bold text-[#0A1628]">{court.name}</h3>
                             </div>
                             <div className="flex flex-wrap gap-3">
-                                {court.slots.map((slot) => {
+                                {(court.slots || []).map((slot) => {
                                     const key = `${court.name}-${slot}`;
                                     const state = slotState[key];
                                     const isMine = state && state.userId === myUid;
