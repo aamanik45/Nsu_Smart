@@ -6,12 +6,6 @@ import {
     query, where, onSnapshot,
 } from "firebase/firestore";
 
-const counsellors = [
-    { name: "Ms. Nadia Hassan", specialty: "Stress & Anxiety", slots: ["10:00 AM", "12:00 PM", "3:00 PM"] },
-    { name: "Mr. Daniel Lim", specialty: "Academic Pressure", slots: ["9:00 AM", "11:00 AM", "2:00 PM"] },
-    { name: "Dr. Priya Nair", specialty: "Depression & Mood", slots: ["10:00 AM", "1:00 PM", "4:00 PM"] },
-];
-
 const todayKey = new Date().toLocaleDateString("en-MY");
 
 export default function Counselling() {
@@ -21,14 +15,42 @@ export default function Counselling() {
     const [input, setInput] = useState("");
     const [loading, setLoading] = useState(false);
     const [showBooking, setShowBooking] = useState(false);
-    const [selectedCounsellor, setSelectedCounsellor] = useState(counsellors[0]);
     const [crisisText, setCrisisText] = useState(null);
     const [slotState, setSlotState] = useState({});
     const bottomRef = useRef(null);
 
+    // Live, admin-managed counsellors — mirrors Sports/Medical facilities query
+    const [counsellors, setCounsellors] = useState([]);
+    const [loadingCounsellors, setLoadingCounsellors] = useState(true);
+    const [selectedCounsellor, setSelectedCounsellor] = useState(null);
+
     useEffect(() => {
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages, loading]);
+
+    // Live, admin-managed counsellors — only "active" ones show up, so one
+    // removed/edited in admin disappears from booking without a redeploy.
+    useEffect(() => {
+        const q = query(
+            collection(db, "facilities"),
+            where("type", "==", "Counselling"),
+            where("status", "==", "active")
+        );
+        const unsub = onSnapshot(q, (snapshot) => {
+            const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+            setCounsellors(docs);
+            setLoadingCounsellors(false);
+
+            // Keep selection valid: pick a default once loaded, and fall
+            // back safely if the currently selected counsellor was removed.
+            setSelectedCounsellor((prev) => {
+                if (!prev) return docs[0] || null;
+                const stillExists = docs.some((c) => c.name === prev.name);
+                return stillExists ? prev : (docs[0] || null);
+            });
+        });
+        return () => unsub();
+    }, []);
 
     // Live listener across all counsellors.
     useEffect(() => {
@@ -98,13 +120,13 @@ export default function Counselling() {
         }
     };
 
-    const handleBook = async (slot) => {
+    const handleBook = async (counsellorName, slot) => {
         try {
             await addDoc(collection(db, "bookings"), {
                 userId: auth.currentUser?.uid,
                 userEmail: auth.currentUser?.email,
                 type: "Counselling",
-                facility: selectedCounsellor.name,
+                facility: counsellorName,
                 slot: slot,
                 date: todayKey,
                 status: "pending",
@@ -112,7 +134,7 @@ export default function Counselling() {
             });
             setMessages((prev) => [...prev, {
                 from: "bot",
-                text: `Your request for ${selectedCounsellor.name} at ${slot} has been sent — you'll be notified once it's confirmed 💙`,
+                text: `Your request for ${counsellorName} at ${slot} has been sent — you'll be notified once it's confirmed 💙`,
             }]);
         } catch (err) {
             console.error("Error saving booking:", err);
@@ -213,17 +235,29 @@ export default function Counselling() {
                     </div>
                 )}
 
-                {/* Booking Section — live locked slots */}
+                {/* Booking Section — live data + live locked slots */}
                 {messages.length > 1 && (
                     <div className="bg-white rounded-2xl shadow-md p-6 border-t-4 border-purple-500">
-                        {!showBooking ? (
+                        {loadingCounsellors && (
+                            <div className="text-center py-6 text-gray-300 text-sm">Loading counsellors...</div>
+                        )}
+
+                        {!loadingCounsellors && counsellors.length === 0 && (
+                            <p className="text-center text-gray-400 text-sm py-4">
+                                No counsellors are available for booking right now.
+                            </p>
+                        )}
+
+                        {!loadingCounsellors && counsellors.length > 0 && !showBooking && (
                             <button
                                 onClick={() => setShowBooking(true)}
                                 className="w-full border-2 border-dashed border-gray-200 text-gray-400 hover:border-purple-400 hover:text-purple-500 rounded-xl py-3 text-sm font-medium transition"
                             >
                                 Want to talk to someone? Book a counsellor session →
                             </button>
-                        ) : (
+                        )}
+
+                        {!loadingCounsellors && counsellors.length > 0 && showBooking && selectedCounsellor && (
                             <div>
                                 <h3 className="font-bold text-[#0A1628] mb-1 flex items-center gap-2">
                                     <Calendar size={16} className="text-purple-500" />
@@ -233,7 +267,7 @@ export default function Counselling() {
                                 <div className="flex flex-wrap gap-2 mb-4">
                                     {counsellors.map((c) => (
                                         <button
-                                            key={c.name}
+                                            key={c.id}
                                             onClick={() => setSelectedCounsellor(c)}
                                             className={`text-xs px-3 py-2 rounded-xl border transition text-left ${selectedCounsellor.name === c.name
                                                 ? "bg-purple-500 text-white border-purple-500"
@@ -246,7 +280,7 @@ export default function Counselling() {
                                     ))}
                                 </div>
                                 <div className="flex flex-wrap gap-2">
-                                    {selectedCounsellor.slots.map((slot) => {
+                                    {(selectedCounsellor.slots || []).map((slot) => {
                                         const key = `${selectedCounsellor.name}-${slot}`;
                                         const state = slotState[key];
                                         const isMine = state && state.userId === myUid;
@@ -272,7 +306,7 @@ export default function Counselling() {
                                         return (
                                             <button
                                                 key={slot}
-                                                onClick={() => !locked && handleBook(slot)}
+                                                onClick={() => !locked && handleBook(selectedCounsellor.name, slot)}
                                                 disabled={locked}
                                                 className={classes}
                                             >
