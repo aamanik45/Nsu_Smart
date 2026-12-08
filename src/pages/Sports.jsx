@@ -1,16 +1,13 @@
 import { useState, useEffect } from "react";
 import { Dumbbell, Clock, Calendar, Hourglass, Ban, Check } from "lucide-react";
 import { db, auth } from "../firebase/config";
-import {
-    collection, addDoc, serverTimestamp,
-    query, where, onSnapshot,
-} from "firebase/firestore";
+import { collection, query, where, onSnapshot } from "firebase/firestore";
+import { bookSlot, watchSlotLocks } from "../utils/slotLocks";
 import { checkScheduleConflict } from "../utils/checkConflict";
 
 const today = new Date().toLocaleDateString("en-MY", {
     weekday: "long", year: "numeric", month: "long", day: "numeric"
 });
-const todayKey = new Date().toLocaleDateString("en-MY");
 
 export default function Sports() {
     const [courts, setCourts] = useState([]);
@@ -42,50 +39,30 @@ export default function Sports() {
     // Live listener — any pending/confirmed Sports booking today locks
     // that slot for every student, updating in real time.
     useEffect(() => {
-        const q = query(
-            collection(db, "bookings"),
-            where("type", "==", "Sports"),
-            where("date", "==", todayKey),
-            where("status", "in", ["pending", "confirmed"])
-        );
-        const unsub = onSnapshot(q, (snapshot) => {
-            const next = {};
-            snapshot.docs.forEach((doc) => {
-                const d = doc.data();
-                next[`${d.facility}-${d.slot}`] = { status: d.status, userId: d.userId };
-            });
-            setSlotState(next);
-        });
+        const unsub = watchSlotLocks("Sports", setSlotState);
         return () => unsub();
     }, []);
 
-    const handleBook = async (courtName, slot) => {
+    const handleBook = async (court, slot) => {
         const conflict = await checkScheduleConflict(slot);
         if (conflict) {
-            setConflictWarning({ conflict, courtName, slot });
+            setConflictWarning({ conflict, court, slot });
             return;
         }
-        confirmBooking(courtName, slot);
+        confirmBooking(court, slot);
     };
 
-    const confirmBooking = async (courtName, slot) => {
+    const confirmBooking = async (court, slot) => {
         setConflictWarning(null);
-        try {
-            await addDoc(collection(db, "bookings"), {
-                userId: auth.currentUser?.uid,
-                userEmail: auth.currentUser?.email,
-                type: "Sports",
-                facility: courtName,
-                slot,
-                date: todayKey,
-                status: "pending",
-                createdAt: serverTimestamp(),
-            });
-            setToast(`Request sent for ${courtName} at ${slot} — waiting for admin approval`);
-            setTimeout(() => setToast(null), 3500);
-        } catch (err) {
-            console.error(err);
+        const res = await bookSlot({ type: "Sports", facilityId: court.id, facility: court.name, slot });
+        if (res.ok) {
+            setToast(`Request sent for ${court.name} at ${slot} — waiting for admin approval`);
+        } else if (res.reason === "taken") {
+            setToast(`Sorry, ${slot} at ${court.name} was just booked by someone else.`);
+        } else {
+            setToast("Couldn't send the request. Please try again.");
         }
+        setTimeout(() => setToast(null), 3500);
     };
 
     const myUid = auth.currentUser?.uid;
@@ -114,7 +91,12 @@ export default function Sports() {
                     Authorization: `Bearer ${idToken}`,
                 },
                 body: JSON.stringify({
-                    courts: courts.map((c) => ({ name: c.name, slots: c.slots })),
+                    courts: courts
+                        .map((c) => ({
+                            name: c.name,
+                            slots: (c.slots || []).filter((sl) => !slotState[`${c.name}-${sl}`]),
+                        }))
+                        .filter((c) => c.slots.length > 0),
                 }),
             });
 
@@ -231,7 +213,7 @@ export default function Sports() {
                                     return (
                                         <button
                                             key={slot}
-                                            onClick={() => !locked && handleBook(court.name, slot)}
+                                            onClick={() => !locked && handleBook(court, slot)}
                                             disabled={locked}
                                             className={classes}
                                         >
@@ -264,7 +246,7 @@ export default function Sports() {
                             </p>
                         </div>
                         <p className="text-center text-sm text-gray-400 mb-5">
-                            Do you still want to book <span className="font-semibold text-[#0A1628]">{conflictWarning.courtName}</span> at <span className="font-semibold text-[#0A1628]">{conflictWarning.slot}</span>?
+                            Do you still want to book <span className="font-semibold text-[#0A1628]">{conflictWarning.court.name}</span> at <span className="font-semibold text-[#0A1628]">{conflictWarning.slot}</span>?
                         </p>
                         <div className="flex gap-3">
                             <button
@@ -274,7 +256,7 @@ export default function Sports() {
                                 Cancel
                             </button>
                             <button
-                                onClick={() => confirmBooking(conflictWarning.courtName, conflictWarning.slot)}
+                                onClick={() => confirmBooking(conflictWarning.court, conflictWarning.slot)}
                                 className="flex-1 bg-amber-500 hover:bg-amber-600 text-white font-semibold py-2.5 rounded-xl transition text-sm"
                             >
                                 Book Anyway

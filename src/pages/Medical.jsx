@@ -1,12 +1,9 @@
 import { useState, useRef, useEffect } from "react";
 import { Stethoscope, Send, Calendar, AlertTriangle, Hourglass } from "lucide-react";
 import { db, auth } from "../firebase/config";
-import {
-    collection, addDoc, serverTimestamp,
-    query, where, onSnapshot,
-} from "firebase/firestore";
+import { collection, query, where, onSnapshot } from "firebase/firestore";
+import { bookSlot, watchSlotLocks } from "../utils/slotLocks";
 
-const todayKey = new Date().toLocaleDateString("en-MY");
 
 export default function Medical() {
     const [messages, setMessages] = useState([
@@ -57,20 +54,7 @@ export default function Medical() {
     // Live listener across all doctors — a slot locks for everyone the
     // instant one student requests it.
     useEffect(() => {
-        const q = query(
-            collection(db, "bookings"),
-            where("type", "==", "Medical"),
-            where("date", "==", todayKey),
-            where("status", "in", ["pending", "confirmed"])
-        );
-        const unsub = onSnapshot(q, (snapshot) => {
-            const next = {};
-            snapshot.docs.forEach((doc) => {
-                const d = doc.data();
-                next[`${d.facility}-${d.slot}`] = { status: d.status, userId: d.userId };
-            });
-            setSlotState(next);
-        });
+        const unsub = watchSlotLocks("Medical", setSlotState);
         return () => unsub();
     }, []);
 
@@ -118,23 +102,16 @@ export default function Medical() {
         }
     };
 
-    const handleBook = async (doctorName, slot) => {
-        try {
-            await addDoc(collection(db, "bookings"), {
-                userId: auth.currentUser?.uid,
-                userEmail: auth.currentUser?.email,
-                type: "Medical",
-                facility: doctorName,
-                slot,
-                date: todayKey,
-                status: "pending",
-                createdAt: serverTimestamp(),
-            });
+    const handleBook = async (doctorId, doctorName, slot) => {
+        const res = await bookSlot({ type: "Medical", facilityId: doctorId, facility: doctorName, slot });
+        if (res.ok) {
             setToast(`Request sent to ${doctorName} at ${slot} — waiting for admin approval`);
-            setTimeout(() => setToast(null), 3500);
-        } catch (err) {
-            console.error(err);
+        } else if (res.reason === "taken") {
+            setToast(`Sorry, ${slot} was just booked by someone else. Please pick another slot.`);
+        } else {
+            setToast("Couldn't send the request. Please try again.");
         }
+        setTimeout(() => setToast(null), 3500);
     };
 
     const myUid = auth.currentUser?.uid;
@@ -303,7 +280,7 @@ export default function Medical() {
                                         return (
                                             <button
                                                 key={slot}
-                                                onClick={() => !locked && handleBook(selectedDoctor.name, slot)}
+                                                onClick={() => !locked && handleBook(selectedDoctor.id, selectedDoctor.name, slot)}
                                                 disabled={locked}
                                                 className={classes}
                                             >

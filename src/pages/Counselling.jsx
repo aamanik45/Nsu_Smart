@@ -1,12 +1,9 @@
 import { useState, useRef, useEffect } from "react";
 import { MessageCircle, Send, Calendar, Heart } from "lucide-react";
 import { db, auth } from "../firebase/config";
-import {
-    collection, addDoc, serverTimestamp,
-    query, where, onSnapshot,
-} from "firebase/firestore";
+import { collection, query, where, onSnapshot } from "firebase/firestore";
+import { bookSlot, watchSlotLocks } from "../utils/slotLocks";
 
-const todayKey = new Date().toLocaleDateString("en-MY");
 
 export default function Counselling() {
     const [messages, setMessages] = useState([
@@ -54,20 +51,7 @@ export default function Counselling() {
 
     // Live listener across all counsellors.
     useEffect(() => {
-        const q = query(
-            collection(db, "bookings"),
-            where("type", "==", "Counselling"),
-            where("date", "==", todayKey),
-            where("status", "in", ["pending", "confirmed"])
-        );
-        const unsub = onSnapshot(q, (snapshot) => {
-            const next = {};
-            snapshot.docs.forEach((doc) => {
-                const d = doc.data();
-                next[`${d.facility}-${d.slot}`] = { status: d.status, userId: d.userId };
-            });
-            setSlotState(next);
-        });
+        const unsub = watchSlotLocks("Counselling", setSlotState);
         return () => unsub();
     }, []);
 
@@ -120,25 +104,14 @@ export default function Counselling() {
         }
     };
 
-    const handleBook = async (counsellorName, slot) => {
-        try {
-            await addDoc(collection(db, "bookings"), {
-                userId: auth.currentUser?.uid,
-                userEmail: auth.currentUser?.email,
-                type: "Counselling",
-                facility: counsellorName,
-                slot: slot,
-                date: todayKey,
-                status: "pending",
-                createdAt: serverTimestamp(),
-            });
-            setMessages((prev) => [...prev, {
-                from: "bot",
-                text: `Your request for ${counsellorName} at ${slot} has been sent — you'll be notified once it's confirmed 💙`,
-            }]);
-        } catch (err) {
-            console.error("Error saving booking:", err);
-        }
+    const handleBook = async (counsellorId, counsellorName, slot) => {
+        const res = await bookSlot({ type: "Counselling", facilityId: counsellorId, facility: counsellorName, slot });
+        const text = res.ok
+            ? `Your request for ${counsellorName} at ${slot} has been sent — you'll be notified once it's confirmed 💙`
+            : res.reason === "taken"
+                ? `Sorry, ${slot} with ${counsellorName} was just booked by someone else. Please pick another slot.`
+                : "Something went wrong sending your request. Please try again.";
+        setMessages((prev) => [...prev, { from: "bot", text }]);
     };
 
     const myUid = auth.currentUser?.uid;
@@ -306,7 +279,7 @@ export default function Counselling() {
                                         return (
                                             <button
                                                 key={slot}
-                                                onClick={() => !locked && handleBook(selectedCounsellor.name, slot)}
+                                                onClick={() => !locked && handleBook(selectedCounsellor.id, selectedCounsellor.name, slot)}
                                                 disabled={locked}
                                                 className={classes}
                                             >

@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { db, auth } from "../firebase/config";
 import {
     collection, query, where, orderBy,
-    onSnapshot, doc, updateDoc
+    onSnapshot
 } from "firebase/firestore";
+import { cancelBooking } from "../utils/slotLocks";
 import {
     Calendar, Clock, CheckCircle,
     XCircle, Dumbbell, Stethoscope,
@@ -68,12 +69,10 @@ export default function MyBookings() {
         return () => unsub();
     }, []);
 
-    const handleCancel = async (id) => {
-        setCancelling(id);
+    const handleCancel = async (booking) => {
+        setCancelling(booking.id);
         try {
-            await updateDoc(doc(db, "bookings", id), {
-                status: "cancelled",
-            });
+            await cancelBooking(booking); // frees the slot for others too
         } catch (err) {
             console.error("Error cancelling:", err);
         } finally {
@@ -116,7 +115,7 @@ export default function MyBookings() {
                 </div>
                 {showCancel && (
                     <button
-                        onClick={() => handleCancel(b.id)}
+                        onClick={() => handleCancel(b)}
                         disabled={cancelling === b.id}
                         className="text-sm text-red-400 hover:text-red-600 border border-red-200 hover:border-red-400 px-4 py-2 rounded-xl transition disabled:opacity-50 flex items-center gap-1"
                     >
