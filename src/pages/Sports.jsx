@@ -9,6 +9,15 @@ const today = new Date().toLocaleDateString("en-MY", {
     weekday: "long", year: "numeric", month: "long", day: "numeric"
 });
 
+function getLocalDateString() {
+    const date = new Date();
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+
+    return `${year}-${month}-${day}`;
+}
+
 export default function Sports() {
     const [courts, setCourts] = useState([]);
     const [loadingCourts, setLoadingCourts] = useState(true);
@@ -44,11 +53,16 @@ export default function Sports() {
     }, []);
 
     const handleBook = async (court, slot) => {
-        const conflict = await checkScheduleConflict(slot);
+        const conflict = await checkScheduleConflict(
+            getLocalDateString(),
+            slot
+        );
+
         if (conflict) {
             setConflictWarning({ conflict, court, slot });
             return;
         }
+
         confirmBooking(court, slot);
     };
 
