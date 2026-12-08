@@ -1,85 +1,147 @@
-// Atomic slot locking.
-// Each booked slot gets a lock doc whose ID is deterministic:
-//   slotLocks/{facilityId}__{YYYY-MM-DD}__{slot-sanitised}
-// The booking and its lock are written in ONE batch. Firestore creates a doc
-// only if it doesn't already exist, and the security rules forbid overwriting
-// a lock — so when two students tap the same slot, exactly one batch wins.
+
 import { db, auth } from "../firebase/config";
 import {
-    collection, doc, writeBatch, serverTimestamp,
-    query, where, onSnapshot,
+    collection,
+    doc,
+    writeBatch,
+    serverTimestamp,
+    query,
+    where,
+    onSnapshot,
 } from "firebase/firestore";
 
-// Local-date ISO key, e.g. "2026-12-08". Same format as the Flutter app.
+// Local date in YYYY-MM-DD format.
 export function todayKey() {
     const d = new Date();
     const m = String(d.getMonth() + 1).padStart(2, "0");
     const day = String(d.getDate()).padStart(2, "0");
+
     return `${d.getFullYear()}-${m}-${day}`;
 }
 
 export function lockIdFor(facilityId, date, slot) {
-    // Must match the rule: slot.replace('[^A-Za-z0-9]+', '_')
     return `${facilityId}__${date}__${slot.replace(/[^A-Za-z0-9]+/g, "_")}`;
 }
 
-// Live map of locked slots for one booking type today:
-//   { "<facility name>-<slot>": { status, userId } }
-export function watchSlotLocks(type, onChange) {
+// Listen to locks for a particular date.
+// The default keeps existing Medical/Counselling calls working.
+export function watchSlotLocks(type, onChange, date = todayKey()) {
     const q = query(
         collection(db, "slotLocks"),
         where("type", "==", type),
-        where("date", "==", todayKey())
+        where("date", "==", date)
     );
+
     return onSnapshot(
         q,
         (snap) => {
             const next = {};
+
             snap.docs.forEach((d) => {
                 const x = d.data();
-                next[`${x.facility}-${x.slot}`] = { status: x.status, userId: x.userId };
+                next[`${x.facility}-${x.slot}`] = {
+                    status: x.status,
+                    userId: x.userId,
+                };
             });
+
             onChange(next);
         },
         (err) => console.error("slotLocks listener failed:", err)
     );
 }
 
-// Returns { ok: true } or { ok: false, reason: "taken" | "error" }.
-export async function bookSlot({ type, facilityId, facility, slot }) {
+// Book a slot on the requested date.
+// If date is omitted, existing callers continue booking today.
+export async function bookSlot({
+    type,
+    facilityId,
+    facility,
+    slot,
+    date = todayKey(),
+}) {
     try {
         const user = auth.currentUser;
-        if (!user) return { ok: false, reason: "signin" };
-        if (!facilityId || !facility || !slot) {
-            console.error("bookSlot missing data:", { type, facilityId, facility, slot });
+
+        if (!user) {
+            return { ok: false, reason: "signin" };
+        }
+
+        if (
+            !facilityId ||
+            !facility ||
+            !slot ||
+            typeof date !== "string" ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(date)
+        ) {
+            console.error("bookSlot missing or invalid data:", {
+                type,
+                facilityId,
+                facility,
+                slot,
+                date,
+            });
+
             return { ok: false, reason: "error" };
         }
 
-        const date = todayKey();
         const lockId = lockIdFor(facilityId, date, slot);
         const bookingRef = doc(collection(db, "bookings"));
         const lockRef = doc(db, "slotLocks", lockId);
 
         const batch = writeBatch(db);
+
         batch.set(bookingRef, {
-            userId: user.uid, userEmail: user.email, type, facility, slot,
-            date, status: "pending", lockId, createdAt: serverTimestamp(),
+            userId: user.uid,
+            userEmail: user.email,
+            type,
+            facility,
+            slot,
+            date,
+            status: "pending",
+            lockId,
+            createdAt: serverTimestamp(),
         });
+
         batch.set(lockRef, {
-            userId: user.uid, bookingId: bookingRef.id, type, facilityId,
-            facility, slot, date, status: "pending", createdAt: serverTimestamp(),
+            userId: user.uid,
+            bookingId: bookingRef.id,
+            type,
+            facilityId,
+            facility,
+            slot,
+            date,
+            status: "pending",
+            createdAt: serverTimestamp(),
         });
+
         await batch.commit();
+
         return { ok: true };
     } catch (err) {
         console.error("bookSlot failed:", err.code, err.message, err);
-        return { ok: false, reason: err.code === "permission-denied" ? "denied" : "error" };
+
+        return {
+            ok: false,
+            reason:
+                err.code === "permission-denied"
+                    ? "denied"
+                    : "error",
+        };
     }
 }
-// Cancel = mark booking cancelled AND free the slot, atomically.
+
+// Cancel a booking and release its slot lock.
 export async function cancelBooking(booking) {
     const batch = writeBatch(db);
-    batch.update(doc(db, "bookings", booking.id), { status: "cancelled" });
-    if (booking.lockId) batch.delete(doc(db, "slotLocks", booking.lockId));
+
+    batch.update(doc(db, "bookings", booking.id), {
+        status: "cancelled",
+    });
+
+    if (booking.lockId) {
+        batch.delete(doc(db, "slotLocks", booking.lockId));
+    }
+
     await batch.commit();
 }
